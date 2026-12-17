@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """Firmware tunables from LENOVO_CAPABILITY_DATA_01 (read-only in this module).
 
 Feature IDs are 32-bit: device(8) | feature(8) | mode(8) | type(8).

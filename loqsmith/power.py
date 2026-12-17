@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """Power mode control via LENOVO_GAMEZONE_DATA (Get/SetSmartFanMode).
 
 Confirmed on LOQ 15ARP9 (BIOS PQCN31WW) with Fn+Q events:

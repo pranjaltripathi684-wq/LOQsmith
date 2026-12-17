@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """Thermal watchdog for Custom mode.
 
 While Custom mode is active, if the CPU or GPU stays at or above its

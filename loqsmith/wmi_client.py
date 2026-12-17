@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """Thin wrapper over Lenovo's ACPI-WMI classes (root\\WMI).
 
 Only typed, named calls go through here: callers pass a class name, a method

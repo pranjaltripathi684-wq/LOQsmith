@@ -116,3 +116,28 @@ Conclusion: the firmware only accepts cTGP writes while the dGPU is idle, and on
 RTX 3050 A Laptop GPU raising cTGP above 50 has **no measurable effect**. The ~60 W
 cap comes from below Lenovo's firmware, most likely the GPU's own maximum power limit
 (check with `nvidia-smi -q -d POWER`). LOQsmith should label this setting accordingly.
+
+### What the NVIDIA driver actually enforces (`gpu_limit_test.ps1`, 2026-12-17 21:24)
+
+`nvidia-smi -q -d POWER` on the RTX 3050 A: Default Power Limit 50 W, Max Power Limit
+65 W, Min 5 W. "Current Power Limit" after each LOQsmith change:
+
+| State | Current Power Limit |
+|---|---|
+| Balanced (baseline) | 60 W |
+| Custom, firmware defaults | 60 W |
+| cTGP 65 / cTGP 55 | **60 W (unchanged)** |
+| cTGP 50 + Dynamic Boost 15 | **65 W** |
+| After restore (Balanced) | 60 W |
+
+- **Dynamic Boost (02.01) is the effective GPU power knob**: the driver picks up the
+  change within seconds. The enforced limit = 50 W base + boost, capped at 65 W.
+- **cTGP (02.02) writes are stored but ignored** by the driver on this GPU (the
+  driver's Default Power Limit stays 50 W). The earlier 60 W load ceiling matches this.
+- **External mode changes were seen during the test**: the mode went Balanced -> Performance
+  within 6 s of LOQsmith setting Balanced, and Custom -> Performance within 6 s of
+  LOQsmith setting Custom. LOQsmith never selects Performance by itself, so another program
+  switched it, most likely Lenovo Vantage's automatic/AI performance tuning
+  (Vantage services were running). Not yet confirmed: repeat with Vantage stopped.
+- The "Quiet" reading of 65 W is therefore unreliable: the mode was probably switched
+  back to Performance (firmware default boost 15) before the reading.

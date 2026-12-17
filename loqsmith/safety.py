@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """Snapshot of original values, conflict detection, and the pre-write gate."""
 import ctypes
 import datetime

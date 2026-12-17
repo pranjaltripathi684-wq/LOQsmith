@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """LOQsmith CLI - hardware control for Lenovo LOQ laptops (prototype, Windows).
 
 Run as `loqsmith <command>` (via loqsmith.cmd) or `python -m loqsmith <command>`.
@@ -141,6 +143,8 @@ def cmd_tune(wmi, args):
             flag = "" if r["writable"] else "  (read-only)"
             print(f"{r['key']:<11}{r['id']:<7}{str(r['current']):>5}  {str(r['default']):>7}  "
                   f"{r['allowed']}{flag}")
+            if r["key"] in tuning.NOTES:
+                print(f"{'':<11}note: {tuning.NOTES[r['key']]}")
         print("\nPresets: " + "; ".join(f"{n} = {v}" for n, v in tuning.PRESETS.items()))
         print("Setting names are best guesses from the firmware ranges.")
         return

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """Offline tests for power modes, tuning, restore and the watchdog.
 
 Runs on any OS: Windows-only modules are replaced by stubs, and the firmware

@@ -28,7 +28,7 @@ No ads, no account, no telemetry.
 |---|---|
 | Power modes (Quiet / Balanced / Performance / Custom) with Fn+Q sync | Working, verified on hardware |
 | CPU power and temperature limits (Custom mode) | Working, validated against firmware limits |
-| GPU TGP / Dynamic Boost (Custom mode) | Writes work at idle only; TGP above 50 W has no effect on RTX 3050 A (see [docs](docs/LOQ-15ARP9-83JC-PQCN31WW.md)) |
+| GPU power (Custom mode) | Dynamic Boost works: driver limit 60 -> 65 W verified. TGP is stored but ignored by the driver on RTX 3050 A (see [docs](docs/LOQ-15ARP9-83JC-PQCN31WW.md)) |
 | Presets (`cool`, `max-gpu`) | Working |
 | Thermal watchdog for Custom mode | Working (simulated tests) |
 | Live sensors (CPU/GPU temperature, GPU power and clocks) | Working |
@@ -113,3 +113,14 @@ LOQsmith changes firmware settings. It only writes values the firmware itself re
 as allowed, but use it at your own risk. Fan curves, GPU overclocking and Extreme mode
 are not exposed yet. If anything misbehaves, run `.\loqsmith restore`, or pick a mode
 with Fn+Q.
+
+## License
+
+Copyright (C) 2026 Pranjal Tripathi
+
+LOQsmith is free software: you can redistribute it and/or modify it under the terms of
+the GNU General Public License as published by the Free Software Foundation, either
+version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+
+LOQsmith is not affiliated with or endorsed by Lenovo. LOQ, Legion and Vantage are
+trademarks of Lenovo.

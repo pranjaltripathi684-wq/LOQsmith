@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """
 probe.py - read-only capability probe for Lenovo LOQ / Legion laptops (Windows).
 

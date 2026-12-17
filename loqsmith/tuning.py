@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """Custom-mode tuning: CPU/GPU power and temperature limits.
 
 Writes go through LENOVO_OTHER_METHOD.SetFeatureValue with the custom-mode
@@ -33,12 +35,19 @@ KEYS = {
 }
 LABELS = {v: k for k, v in KEYS.items()}
 
+# What hardware tests on LOQ 15ARP9 + RTX 3050 A showed (docs/, 2026-12-17).
+NOTES = {
+    "gpu_boost": "changes the NVIDIA driver's power limit immediately (60 -> 65 W tested)",
+    "gpu_tgp": "stored by firmware, but the NVIDIA driver ignores it on RTX 3050 A",
+}
+
 # Presets only use values inside the firmware limits seen on LOQ 15ARP9.
 # "cool" only lowers limits relative to Balanced, so a wrong guess about a
 # feature's meaning can only make the laptop slower, not hotter.
 PRESETS = {
     "cool": {"cpu_sppt": 45, "cpu_spl": 40, "cpu_fppt": 55, "gpu_boost": 10, "gpu_tgp": 50},
-    "max-gpu": {"gpu_tgp": 65, "gpu_boost": 15, "gpu_temp": 87},
+    # gpu_tgp is left out: tests showed it has no effect on the RTX 3050 A.
+    "max-gpu": {"gpu_boost": 15, "gpu_temp": 87},
 }
 
 

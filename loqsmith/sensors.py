@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """Live sensor readings (read-only).
 
 Firmware: CPU/GPU temperature and reported CPU frequency from
@@ -34,7 +36,26 @@ def nvidia() -> dict | None:
     except (subprocess.SubprocessError, OSError):
         return None
     vals = [v.strip() for v in out.stdout.strip().splitlines()[0].split(",")]
-    return dict(zip(NV_FIELDS, vals))
+    data = dict(zip(NV_FIELDS, vals))
+    if data.get("power.limit") in (None, "", "[N/A]", "N/A"):
+        data["power.limit"] = _driver_power_limit(exe) or data.get("power.limit")
+    return data
+
+
+def _driver_power_limit(exe: str) -> str | None:
+    """Some laptop GPUs report power.limit as N/A in the CSV query; the -q report
+    still shows the enforced 'Current Power Limit'."""
+    try:
+        out = subprocess.run([exe, "-q", "-d", "POWER"], capture_output=True, text=True,
+                             timeout=5, check=True).stdout
+    except (subprocess.SubprocessError, OSError):
+        return None
+    for line in out.splitlines():
+        if line.strip().startswith("Current Power Limit"):
+            value = line.split(":", 1)[1].strip()
+            if value[:1].isdigit():
+                return value.split()[0]
+    return None
 
 
 def read(wmi: WmiClient, include_nvidia: bool = True) -> dict:

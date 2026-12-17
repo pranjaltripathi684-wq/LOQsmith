@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """Append-only log of every hardware write attempt (JSON Lines).
 
 Every attempt is recorded, including ones that were refused before writing.
