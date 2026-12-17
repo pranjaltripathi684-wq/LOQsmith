@@ -4,7 +4,7 @@ Open-source, auditable hardware control for Lenovo LOQ laptops: a lightweight,
 transparent alternative to Lenovo Vantage and Legion Space, which Lenovo does not
 offer for LOQ Gen 9.
 
-**Status:** Windows prototype (v0.2). Developed and tested on a LOQ 15ARP9
+**Status:** Windows prototype (v0.3). Developed and tested on a LOQ 15ARP9
 (83JC, BIOS PQCN31WW, Ryzen 5 7235HS, RTX 3050 A Laptop GPU).
 
 ## Why another tool?
@@ -33,7 +33,7 @@ No ads, no account, no telemetry.
 | Thermal watchdog for Custom mode | Working (simulated tests) |
 | Live sensors (CPU/GPU temperature, GPU power and clocks) | Working |
 | Change journal + restore | Working, verified on hardware |
-| Fan curves (firmware `Fan_Set_Table`) | Next |
+| Fan curves (firmware `Fan_Set_Table`) | Working, verified on hardware (both fans): presets `cool`, `max` and custom 10-point curves, never slower than Lenovo's own curve |
 | Battery conservation / rapid charge | Planned |
 | Keyboard backlight, Win key / touchpad lock | Planned |
 | Tray app | Planned |
@@ -61,11 +61,14 @@ python probe.py --getters          # full firmware capability dump to JSON
 .\loqsmith watch                   # shows each mode change as you press Fn+Q
 .\loqsmith tune list               # tunable settings and allowed values
 .\loqsmith journal                 # every write attempt, including refused ones
+.\loqsmith fan show                # Lenovo's stored fan curves + the live table
 
 # Changes settings
 .\loqsmith mode set performance    # quiet | balanced | performance | custom
 .\loqsmith tune set cpu_spl 45     # switches to Custom mode first
 .\loqsmith tune preset cool        # cool | max-gpu
+.\loqsmith fan verify              # writes the current fan table back unchanged to prove the format
+.\loqsmith fan preset cool         # cool | max  (or: fan set 3 4 5 6 7 8 8 8 8 8)
 .\loqsmith guard                   # thermal watchdog while in Custom mode
 .\loqsmith restore                 # original values and mode
 .\loqsmith restore --factory       # firmware defaults for Custom mode
@@ -110,8 +113,8 @@ from a real LOQ 15ARP9 (`tests/fixtures`).
 ## Safety
 
 LOQsmith changes firmware settings. It only writes values the firmware itself reports
-as allowed, but use it at your own risk. Fan curves, GPU overclocking and Extreme mode
-are not exposed yet. If anything misbehaves, run `.\loqsmith restore`, or pick a mode
+as allowed, but use it at your own risk. GPU overclocking and Extreme mode are not
+exposed. Fan curves can only be made more aggressive than Lenovo's own Custom curve. If anything misbehaves, run `.\loqsmith restore`, or pick a mode
 with Fn+Q.
 
 ## License

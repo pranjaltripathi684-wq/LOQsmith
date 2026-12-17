@@ -141,3 +141,30 @@ cap comes from below Lenovo's firmware, most likely the GPU's own maximum power 
   (Vantage services were running). Not yet confirmed: repeat with Vantage stopped.
 - The "Quiet" reading of 65 W is therefore unreliable: the mode was probably switched
   back to Performance (firmware default boost 15) before the reading.
+
+## Fan tables (`fan_test.ps1`, 2026-12-17 21:43)
+
+- `Fan_Get_Table(fan, sensor)` returns ten **levels**, not RPM. Live table on all six
+  fan/sensor pairs, in Balanced and Custom: `[1, 2, 3, 4, 5, 6, 7, 8, 8, 8]`.
+- A level selects an entry in the Custom-mode RPM list from `LENOVO_FAN_TABLE_DATA`:
+  1=1400, 2=1700, 3=1900, 4=2200, 5=2500, 6=3100, 7=3500, 8+=4800 RPM.
+- `SensorTable` returns the same numbers as `FanTable` (not temperatures) on this BIOS.
+  The temperature thresholds come from `LENOVO_FAN_TABLE_DATA` instead.
+- **Frame format verified:** writing `{1, 0, u32 10, ten u16 levels}` with the values
+  just read left all six tables unchanged (`fan verify` = noop).
+- Lenovo's stored curves per mode, in RPM: Quiet and Balanced start at 0 RPM (fans can
+  stop); Custom and Performance start at 1400 RPM; Extreme starts at 1500 and is
+  capped at 4300 RPM.
+
+## Fan curve control confirmed (`fan_curve_test.ps1`, 2026-12-17 21:49)
+
+| Step | Firmware read-back | Observed |
+|---|---|---|
+| `fan preset max` (all points level 8) | `[8 x 10]` on all six fan/sensor tables | Fans **clearly loud** (full speed); CPU 54 -> 46 C about 25 s after the write |
+| `fan preset cool` `[3,4,5,6,7,8,8,8,8,8]` | matches | Quieter than max |
+| `restore` (Lenovo `[1..8,8,8]`, Balanced) | matches | Quieter still |
+
+Fan curves set through `LENOVO_FAN_METHOD.Fan_Set_Table` take effect on both fans. The
+roughly 25 s lag before temperatures fell suggests the EC applies a new table on its own
+schedule (or at the next temperature step); not measured precisely, since this BIOS
+reports no fan RPM.

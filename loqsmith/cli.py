@@ -11,6 +11,7 @@ Read-only:
   loqsmith watch                     press Fn+Q, see each mode's number
   loqsmith tune list                 tunable settings, current values, allowed values
   loqsmith journal                   every write attempt so far
+  loqsmith fan show                  stored and live fan curves
 
 Changes hardware (admin terminal):
   loqsmith mode set performance
@@ -29,7 +30,7 @@ from pathlib import Path
 if platform.system() != "Windows":
     sys.exit("LOQsmith currently runs on Windows only.")
 
-from loqsmith import features, journal, power, safety, sensors, tuning, watchdog  # noqa: E402
+from loqsmith import fans, features, journal, power, safety, sensors, tuning, watchdog  # noqa: E402
 from loqsmith.wmi_client import WmiClient, WmiError  # noqa: E402
 
 
@@ -164,7 +165,67 @@ def cmd_tune(wmi, args):
     print("\nNow in Custom mode. Consider running:  loqsmith guard")
 
 
+def _bios() -> str:
+    return str(WmiClient("root\\cimv2").instances("Win32_BIOS")[0].get("SMBIOSBIOSVersion"))
+
+
+def cmd_fan(wmi, args):
+    if args.action == "show":
+        rows = fans.firmware_tables(wmi)
+        print("Lenovo's stored fan curves (LENOVO_FAN_TABLE_DATA, read-only):")
+        for r in sorted(rows, key=lambda r: (str(r["mode"]), r["fan"], r["sensor"])):
+            print(f"  {r['mode']:<11} fan {r['fan']} sensor {r['sensor']}  "
+                  f"temps {r['temps']}  rpm {r['rpm']}")
+        mode = power.get_mode(wmi)
+        print(f"\nLive table from Fan_Get_Table (current mode: {power.name_of(mode)}):")
+        rpm = fans.custom_rpm(wmi)
+        for key, t in fans.snapshot_all(wmi).items():
+            if "error" in t:
+                print(f"  fan/sensor {key}: error {t['error']}")
+            else:
+                print(f"  fan/sensor {key}: levels {t['fan']}  ->  rpm {fans.describe(t['fan'], rpm)}")
+        verified = fans.is_verified(_bios())
+        print("\nNothing was changed. " + ("Curve editing is unlocked (format verified)."
+              if verified else "Curve editing unlocks after: loqsmith fan verify"))
+        print("Presets: " + "; ".join(f"{n} = {v}" for n, v in fans.PRESETS.items()))
+        return
+    if args.action in ("set", "preset"):
+        if args.action == "preset":
+            if len(args.values) != 1 or args.values[0] not in fans.PRESETS:
+                sys.exit(f"usage: fan preset <{'|'.join(fans.PRESETS)}>")
+            levels = fans.PRESETS[args.values[0]]
+        else:
+            try:
+                levels = [int(v) for v in args.values]
+            except ValueError:
+                sys.exit("usage: fan set <10 levels>, e.g.  fan set 3 4 5 6 7 8 8 8 8 8")
+        e = fans.set_curve(wmi, levels, _bios(), force=args.force)
+        print(show(e))
+        print(f"rpm per point: {fans.describe(e['readback'] or levels, fans.custom_rpm(wmi))}")
+        print("\nNow in Custom mode. Lenovo's curve comes back with: loqsmith restore")
+        return
+    if args.action == "verify":
+        bios = _bios()
+        e = fans.verify(wmi, bios, force=args.force)
+        print(show(e))
+        if e["changed"]:
+            print("\nWARNING: tables changed after writing identical values:", e["changed"])
+            print("The frame format is NOT confirmed on this BIOS. LOQsmith switched to "
+                  "Balanced,\nwhich uses Lenovo's own fan curve. Avoid Custom mode (Fn+Q) "
+                  "until this is resolved,\nand share this output.")
+        else:
+            print(f"\nVerified: the frame format round-trips on BIOS {bios}. "
+                  "Fan behaviour was not changed.")
+        if not e["changed"]:
+            print("Still in Custom mode. Run  loqsmith restore  to return to your original mode.")
+
+
 def cmd_restore(wmi, args):
+    snap = (safety.load_snapshot() or {}).get("values", {})
+    if "fan_table:1/1" in snap and not args.factory and fans.is_verified(_bios()):
+        if power.get_mode(wmi) != power.CUSTOM:
+            power.set_mode_value(wmi, power.CUSTOM, args.force, action="restore")
+        print(show(fans.restore_table(wmi, snap["fan_table:1/1"], force=args.force)))
     for e in tuning.restore(wmi, force=args.force, factory=args.factory):
         print(show(e))
 
@@ -216,6 +277,10 @@ def main():
     r.add_argument("--factory", action="store_true",
                    help="use firmware defaults for Custom mode instead of the saved originals")
     r.add_argument("--force", action="store_true")
+    fp = sub.add_parser("fan")
+    fp.add_argument("action", choices=["show", "verify", "set", "preset"])
+    fp.add_argument("values", nargs="*", help="10 levels (fan set) or a preset name")
+    fp.add_argument("--force", action="store_true")
     g = sub.add_parser("guard")
     g.add_argument("--interval", type=float, default=2.0)
     g.add_argument("--cpu-max", type=int, default=watchdog.DEFAULT_CPU_MAX)
@@ -230,7 +295,7 @@ def main():
 
     handlers = {"status": cmd_status, "features": cmd_features, "sensors": cmd_sensors,
                 "watch": cmd_watch, "journal": cmd_journal, "mode": cmd_mode,
-                "tune": cmd_tune, "restore": cmd_restore, "guard": cmd_guard}
+                "tune": cmd_tune, "restore": cmd_restore, "guard": cmd_guard, "fan": cmd_fan}
     if not safety.is_admin():
         sys.exit("error: LOQsmith needs an admin terminal. Windows blocks Lenovo's firmware "
                  "interface (even reading it) for normal users.\n"
