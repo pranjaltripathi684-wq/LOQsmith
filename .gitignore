@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+
+# local hardware dumps and test logs (may contain user names / paths)
+loq_probe_*.json
+logs/
+*.jsonl

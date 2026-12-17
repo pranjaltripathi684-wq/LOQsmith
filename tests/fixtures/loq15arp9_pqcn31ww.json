@@ -1,0 +1,663 @@
+{
+ "source": "probe.py --getters on LOQ 15ARP9 (83JC), BIOS PQCN31WW, 2026-12-17",
+ "capability_data_01": [
+  {
+   "IDs": 16843008,
+   "Capability": 1,
+   "DefaultValue": 50,
+   "MinValue": 45,
+   "MaxValue": 100,
+   "Step": 1
+  },
+  {
+   "IDs": 16843264,
+   "Capability": 1,
+   "DefaultValue": 54,
+   "MinValue": 45,
+   "MaxValue": 100,
+   "Step": 1
+  },
+  {
+   "IDs": 16843520,
+   "Capability": 1,
+   "DefaultValue": 100,
+   "MinValue": 45,
+   "MaxValue": 100,
+   "Step": 1
+  },
+  {
+   "IDs": 16908032,
+   "Capability": 7,
+   "DefaultValue": 54,
+   "MinValue": 45,
+   "MaxValue": 100,
+   "Step": 1
+  },
+  {
+   "IDs": 16900096,
+   "Capability": 1,
+   "DefaultValue": 100,
+   "MinValue": 45,
+   "MaxValue": 100,
+   "Step": 1
+  },
+  {
+   "IDs": 16908544,
+   "Capability": 1,
+   "DefaultValue": 45,
+   "MinValue": 40,
+   "MaxValue": 70,
+   "Step": 1
+  },
+  {
+   "IDs": 16908800,
+   "Capability": 1,
+   "DefaultValue": 54,
+   "MinValue": 40,
+   "MaxValue": 70,
+   "Step": 1
+  },
+  {
+   "IDs": 16909056,
+   "Capability": 1,
+   "DefaultValue": 60,
+   "MinValue": 40,
+   "MaxValue": 70,
+   "Step": 1
+  },
+  {
+   "IDs": 16973568,
+   "Capability": 7,
+   "DefaultValue": 54,
+   "MinValue": 40,
+   "MaxValue": 70,
+   "Step": 1
+  },
+  {
+   "IDs": 16965632,
+   "Capability": 1,
+   "DefaultValue": 65,
+   "MinValue": 40,
+   "MaxValue": 70,
+   "Step": 1
+  },
+  {
+   "IDs": 16974080,
+   "Capability": 1,
+   "DefaultValue": 60,
+   "MinValue": 55,
+   "MaxValue": 125,
+   "Step": 1
+  },
+  {
+   "IDs": 16974336,
+   "Capability": 1,
+   "DefaultValue": 65,
+   "MinValue": 55,
+   "MaxValue": 125,
+   "Step": 1
+  },
+  {
+   "IDs": 16974592,
+   "Capability": 1,
+   "DefaultValue": 125,
+   "MinValue": 55,
+   "MaxValue": 125,
+   "Step": 1
+  },
+  {
+   "IDs": 17039104,
+   "Capability": 7,
+   "DefaultValue": 65,
+   "MinValue": 55,
+   "MaxValue": 125,
+   "Step": 1
+  },
+  {
+   "IDs": 17031168,
+   "Capability": 1,
+   "DefaultValue": 125,
+   "MinValue": 55,
+   "MaxValue": 125,
+   "Step": 1
+  },
+  {
+   "IDs": 17039616,
+   "Capability": 1,
+   "DefaultValue": 100,
+   "MinValue": 85,
+   "MaxValue": 100,
+   "Step": 1
+  },
+  {
+   "IDs": 17039872,
+   "Capability": 1,
+   "DefaultValue": 100,
+   "MinValue": 85,
+   "MaxValue": 100,
+   "Step": 1
+  },
+  {
+   "IDs": 17040128,
+   "Capability": 1,
+   "DefaultValue": 100,
+   "MinValue": 85,
+   "MaxValue": 100,
+   "Step": 1
+  },
+  {
+   "IDs": 17104640,
+   "Capability": 7,
+   "DefaultValue": 100,
+   "MinValue": 85,
+   "MaxValue": 100,
+   "Step": 1
+  },
+  {
+   "IDs": 17096704,
+   "Capability": 1,
+   "DefaultValue": 100,
+   "MinValue": 85,
+   "MaxValue": 100,
+   "Step": 1
+  },
+  {
+   "IDs": 17170688,
+   "Capability": 1,
+   "DefaultValue": 30,
+   "MinValue": 25,
+   "MaxValue": 45,
+   "Step": 1
+  },
+  {
+   "IDs": 17170944,
+   "Capability": 1,
+   "DefaultValue": 45,
+   "MinValue": 25,
+   "MaxValue": 45,
+   "Step": 1
+  },
+  {
+   "IDs": 17171200,
+   "Capability": 1,
+   "DefaultValue": 45,
+   "MinValue": 25,
+   "MaxValue": 45,
+   "Step": 1
+  },
+  {
+   "IDs": 17235712,
+   "Capability": 7,
+   "DefaultValue": 45,
+   "MinValue": 25,
+   "MaxValue": 45,
+   "Step": 1
+  },
+  {
+   "IDs": 17227776,
+   "Capability": 1,
+   "DefaultValue": 45,
+   "MinValue": 25,
+   "MaxValue": 45,
+   "Step": 1
+  },
+  {
+   "IDs": 33620224,
+   "Capability": 1025,
+   "DefaultValue": 5,
+   "MinValue": 10,
+   "MaxValue": 25,
+   "Step": 0
+  },
+  {
+   "IDs": 33620480,
+   "Capability": 1025,
+   "DefaultValue": 10,
+   "MinValue": 10,
+   "MaxValue": 25,
+   "Step": 0
+  },
+  {
+   "IDs": 33620736,
+   "Capability": 1025,
+   "DefaultValue": 15,
+   "MinValue": 10,
+   "MaxValue": 25,
+   "Step": 0
+  },
+  {
+   "IDs": 33685248,
+   "Capability": 1031,
+   "DefaultValue": 10,
+   "MinValue": 10,
+   "MaxValue": 25,
+   "Step": 0
+  },
+  {
+   "IDs": 33677312,
+   "Capability": 1025,
+   "DefaultValue": 15,
+   "MinValue": 10,
+   "MaxValue": 25,
+   "Step": 0
+  },
+  {
+   "IDs": 33685760,
+   "Capability": 1025,
+   "DefaultValue": 50,
+   "MinValue": 50,
+   "MaxValue": 65,
+   "Step": 0
+  },
+  {
+   "IDs": 33686016,
+   "Capability": 1025,
+   "DefaultValue": 50,
+   "MinValue": 50,
+   "MaxValue": 65,
+   "Step": 0
+  },
+  {
+   "IDs": 33686272,
+   "Capability": 1025,
+   "DefaultValue": 50,
+   "MinValue": 50,
+   "MaxValue": 65,
+   "Step": 0
+  },
+  {
+   "IDs": 33750784,
+   "Capability": 1031,
+   "DefaultValue": 50,
+   "MinValue": 50,
+   "MaxValue": 65,
+   "Step": 0
+  },
+  {
+   "IDs": 33742848,
+   "Capability": 1025,
+   "DefaultValue": 50,
+   "MinValue": 50,
+   "MaxValue": 65,
+   "Step": 0
+  },
+  {
+   "IDs": 33751296,
+   "Capability": 1,
+   "DefaultValue": 87,
+   "MinValue": 75,
+   "MaxValue": 87,
+   "Step": 1
+  },
+  {
+   "IDs": 33751552,
+   "Capability": 1,
+   "DefaultValue": 87,
+   "MinValue": 75,
+   "MaxValue": 87,
+   "Step": 1
+  },
+  {
+   "IDs": 33751808,
+   "Capability": 1,
+   "DefaultValue": 87,
+   "MinValue": 75,
+   "MaxValue": 87,
+   "Step": 1
+  },
+  {
+   "IDs": 33816320,
+   "Capability": 7,
+   "DefaultValue": 87,
+   "MinValue": 75,
+   "MaxValue": 87,
+   "Step": 1
+  },
+  {
+   "IDs": 33808384,
+   "Capability": 1,
+   "DefaultValue": 87,
+   "MinValue": 75,
+   "MaxValue": 87,
+   "Step": 1
+  },
+  {
+   "IDs": 33816832,
+   "Capability": 1,
+   "DefaultValue": 15,
+   "MinValue": 10,
+   "MaxValue": 60,
+   "Step": 1
+  },
+  {
+   "IDs": 33817088,
+   "Capability": 1,
+   "DefaultValue": 45,
+   "MinValue": 10,
+   "MaxValue": 60,
+   "Step": 1
+  },
+  {
+   "IDs": 33817344,
+   "Capability": 1,
+   "DefaultValue": 45,
+   "MinValue": 10,
+   "MaxValue": 60,
+   "Step": 1
+  },
+  {
+   "IDs": 33881856,
+   "Capability": 7,
+   "DefaultValue": 45,
+   "MinValue": 10,
+   "MaxValue": 60,
+   "Step": 1
+  },
+  {
+   "IDs": 33873920,
+   "Capability": 1,
+   "DefaultValue": 45,
+   "MinValue": 10,
+   "MaxValue": 60,
+   "Step": 1
+  },
+  {
+   "IDs": 17301760,
+   "Capability": 0,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 17302016,
+   "Capability": 0,
+   "DefaultValue": 1,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 17302272,
+   "Capability": 0,
+   "DefaultValue": 1,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 17366784,
+   "Capability": 0,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 17358848,
+   "Capability": 0,
+   "DefaultValue": 1,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 33882368,
+   "Capability": 8,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 33882624,
+   "Capability": 329,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 33882880,
+   "Capability": 329,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 33947392,
+   "Capability": 329,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 33939456,
+   "Capability": 73,
+   "DefaultValue": 1,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 17301760,
+   "Capability": 0,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 17302016,
+   "Capability": 0,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 17302272,
+   "Capability": 0,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 17366784,
+   "Capability": 0,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 17358848,
+   "Capability": 0,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 33882368,
+   "Capability": 16,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 0,
+   "Step": 0
+  },
+  {
+   "IDs": 33882624,
+   "Capability": 87,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 200,
+   "Step": 150
+  },
+  {
+   "IDs": 33882880,
+   "Capability": 87,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 200,
+   "Step": 150
+  },
+  {
+   "IDs": 33947392,
+   "Capability": 151,
+   "DefaultValue": 1,
+   "MinValue": 0,
+   "MaxValue": 200,
+   "Step": 150
+  },
+  {
+   "IDs": 33939456,
+   "Capability": 87,
+   "DefaultValue": 1,
+   "MinValue": 0,
+   "MaxValue": 200,
+   "Step": 150
+  },
+  {
+   "IDs": 34275584,
+   "Capability": 1025,
+   "DefaultValue": 15,
+   "MinValue": 0,
+   "MaxValue": 15,
+   "Step": 0
+  },
+  {
+   "IDs": 34275840,
+   "Capability": 1025,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 15,
+   "Step": 0
+  },
+  {
+   "IDs": 34276096,
+   "Capability": 1025,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 15,
+   "Step": 0
+  },
+  {
+   "IDs": 34340608,
+   "Capability": 1031,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 15,
+   "Step": 0
+  },
+  {
+   "IDs": 34332672,
+   "Capability": 1025,
+   "DefaultValue": 0,
+   "MinValue": 0,
+   "MaxValue": 15,
+   "Step": 0
+  }
+ ],
+ "discrete_data": [
+  {
+   "IDs": 17301248,
+   "Value": 20
+  },
+  {
+   "IDs": 17301248,
+   "Value": 24
+  },
+  {
+   "IDs": 17301248,
+   "Value": 28
+  },
+  {
+   "IDs": 17301248,
+   "Value": 32
+  },
+  {
+   "IDs": 17301248,
+   "Value": 40
+  },
+  {
+   "IDs": 17301248,
+   "Value": 48
+  },
+  {
+   "IDs": 17301248,
+   "Value": 56
+  },
+  {
+   "IDs": 17301248,
+   "Value": 64
+  },
+  {
+   "IDs": 17301248,
+   "Value": 80
+  },
+  {
+   "IDs": 17301248,
+   "Value": 96
+  },
+  {
+   "IDs": 17301248,
+   "Value": 112
+  },
+  {
+   "IDs": 17301248,
+   "Value": 128
+  },
+  {
+   "IDs": 17301248,
+   "Value": 160
+  },
+  {
+   "IDs": 33750784,
+   "Value": 50
+  },
+  {
+   "IDs": 33750784,
+   "Value": 55
+  },
+  {
+   "IDs": 33750784,
+   "Value": 60
+  },
+  {
+   "IDs": 33750784,
+   "Value": 65
+  },
+  {
+   "IDs": 33685248,
+   "Value": 5
+  },
+  {
+   "IDs": 33685248,
+   "Value": 10
+  },
+  {
+   "IDs": 33685248,
+   "Value": 15
+  },
+  {
+   "IDs": 34340608,
+   "Value": 0
+  },
+  {
+   "IDs": 34340608,
+   "Value": 5
+  },
+  {
+   "IDs": 34340608,
+   "Value": 10
+  },
+  {
+   "IDs": 34340608,
+   "Value": 15
+  }
+ ]
+}

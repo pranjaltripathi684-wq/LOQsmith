@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LOQsmith GPU stress</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#eee;font:14px system-ui,sans-serif;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+  #hud{position:fixed;top:12px;left:12px;background:rgba(0,0,0,.7);padding:10px 14px;border-radius:8px;line-height:1.6}
+  #gpu.bad{color:#ff8a80} #gpu.good{color:#9be89b}
+  button{font:inherit;margin-right:6px;padding:3px 10px;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div><b>LOQsmith GPU stress</b> &mdash; close this tab to stop</div>
+  <div>Renderer: <span id="gpu">?</span></div>
+  <div>FPS: <span id="fps">-</span> &nbsp; Load level: <span id="lvl">-</span></div>
+  <div><button id="down">&minus; lighter</button><button id="up">+ heavier</button><button id="pause">pause</button></div>
+</div>
+<script>
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', {powerPreference: 'high-performance', antialias: false});
+const gpuEl = document.getElementById('gpu');
+if (!gl) { gpuEl.textContent = 'WebGL2 not available'; throw new Error('no webgl2'); }
+
+const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+const renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+gpuEl.textContent = renderer;
+const software = /basic render|swiftshader|llvmpipe|warp|software/i.test(renderer);
+const nvidia = /nvidia|geforce|rtx/i.test(renderer);
+gpuEl.className = nvidia ? 'good' : 'bad';
+const help = document.createElement('div');
+help.style.cssText = 'margin-top:8px;max-width:560px;color:#ffcc80';
+if (software) {
+  help.innerHTML = '<b>Stopped: the browser is rendering on the CPU, not a GPU.</b><br>' +
+    'Turn on the browser setting "Use graphics acceleration when available" ' +
+    '(Edge/Chrome: Settings &rarr; System), relaunch, then open this page again. ' +
+    'If it still says Basic Render Driver, open edge://gpu or chrome://gpu to see why.';
+} else if (!nvidia) {
+  help.innerHTML = 'This is not the NVIDIA GPU. In Windows Settings &rarr; System &rarr; Display &rarr; ' +
+    'Graphics, set your browser to <b>High performance</b>, restart the browser, and reopen this page.';
+}
+if (help.innerHTML) document.getElementById('hud').appendChild(help);
+
+const vs = `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
+const fs = `#version 300 es
+precision highp float;
+uniform vec2 res; uniform float t; uniform int steps;
+out vec4 o;
+float map(vec3 p){
+  vec3 q = p;
+  float d = 1e9;
+  for (int i = 0; i < 6; i++) {
+    q = abs(q) - vec3(.9, 1.1, .7);
+    float c = cos(t*.21 + float(i)), s = sin(t*.21 + float(i));
+    q.xy = mat2(c,-s,s,c) * q.xy;
+    q.yz = mat2(c,s,-s,c) * q.yz;
+    d = min(d, length(q) - .35);
+  }
+  return d;
+}
+void main(){
+  vec2 uv = (gl_FragCoord.xy - .5*res) / res.y;
+  vec3 ro = vec3(0., 0., -6.), rd = normalize(vec3(uv, 1.4));
+  float dist = 0., glow = 0.;
+  for (int i = 0; i < 4096; i++) {
+    if (i >= steps) break;
+    float d = map(ro + rd*dist);
+    glow += .02 / (.05 + abs(d));
+    dist += max(abs(d)*.35, .002);
+    if (dist > 40.) dist = mod(dist, 40.);
+  }
+  vec3 col = .5 + .5*cos(vec3(0.,2.,4.) + dist*.3 + t*.5);
+  o = vec4(col * glow * .012, 1.);
+}`;
+function sh(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+gl.linkProgram(prog); gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc);
+gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+const uRes = gl.getUniformLocation(prog, 'res'), uT = gl.getUniformLocation(prog, 't'),
+      uSteps = gl.getUniformLocation(prog, 'steps');
+
+let level = software ? 1 : 4, paused = software, frames = 0, last = performance.now();
+const lvlEl = document.getElementById('lvl'), fpsEl = document.getElementById('fps');
+const steps = () => 128 * level;
+document.getElementById('up').onclick = () => { level = Math.min(level + 1, 32); };
+document.getElementById('down').onclick = () => { level = Math.max(level - 1, 1); };
+if (paused) document.getElementById('pause').textContent = 'resume';
+document.getElementById('pause').onclick = (e) => { paused = !paused; e.target.textContent = paused ? 'resume' : 'pause'; };
+
+function resize(){ const dpr = window.devicePixelRatio || 1;
+  canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr; gl.viewport(0, 0, canvas.width, canvas.height); }
+addEventListener('resize', resize); resize();
+
+function frame(now){
+  if (!paused) {
+    gl.uniform2f(uRes, canvas.width, canvas.height); gl.uniform1f(uT, now / 1000); gl.uniform1i(uSteps, steps());
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    frames++;
+  }
+  if (now - last > 1000) {
+    const fps = frames * 1000 / (now - last);
+    fpsEl.textContent = fps.toFixed(0);
+    // Keep the GPU saturated: aim for ~20-40 FPS.
+    if (!paused && fps > 45 && level < 32) level++;
+    else if (!paused && fps < 15 && level > 1) level--;
+    lvlEl.textContent = level;
+    frames = 0; last = now;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
