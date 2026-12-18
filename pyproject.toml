@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loqsmith"
-version = "0.3.0"
+version = "0.4.0"
 description = "Open-source, auditable hardware control for Lenovo LOQ laptops"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,8 +12,14 @@ license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 dependencies = ["pywin32>=306; sys_platform == 'win32'"]
 
+[project.optional-dependencies]
+gui = ["PySide6>=6.6"]
+
 [project.scripts]
 loqsmith = "loqsmith.cli:main"
 
+[project.gui-scripts]
+loqsmith-tray = "loqsmith.gui.app:main"
+
 [tool.setuptools]
-packages = ["loqsmith"]
+packages = ["loqsmith", "loqsmith.gui"]

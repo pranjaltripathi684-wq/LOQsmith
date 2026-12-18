@@ -30,7 +30,7 @@ from pathlib import Path
 if platform.system() != "Windows":
     sys.exit("LOQsmith currently runs on Windows only.")
 
-from loqsmith import fans, features, journal, power, safety, sensors, tuning, watchdog  # noqa: E402
+from loqsmith import actions, fans, features, journal, power, safety, sensors, tuning, watchdog  # noqa: E402
 from loqsmith.wmi_client import WmiClient, WmiError  # noqa: E402
 
 
@@ -166,7 +166,7 @@ def cmd_tune(wmi, args):
 
 
 def _bios() -> str:
-    return str(WmiClient("root\\cimv2").instances("Win32_BIOS")[0].get("SMBIOSBIOSVersion"))
+    return actions.bios_version()
 
 
 def cmd_fan(wmi, args):
@@ -221,12 +221,7 @@ def cmd_fan(wmi, args):
 
 
 def cmd_restore(wmi, args):
-    snap = (safety.load_snapshot() or {}).get("values", {})
-    if "fan_table:1/1" in snap and not args.factory and fans.is_verified(_bios()):
-        if power.get_mode(wmi) != power.CUSTOM:
-            power.set_mode_value(wmi, power.CUSTOM, args.force, action="restore")
-        print(show(fans.restore_table(wmi, snap["fan_table:1/1"], force=args.force)))
-    for e in tuning.restore(wmi, force=args.force, factory=args.factory):
+    for e in actions.restore_all(wmi, _bios(), force=args.force, factory=args.factory):
         print(show(e))
 
 

@@ -10,6 +10,11 @@ Polling nvidia-smi can keep the dGPU awake, which costs battery.
 """
 import shutil
 import subprocess
+import sys
+
+# Without this, every nvidia-smi run from the tray app (no console of its own)
+# pops up a console window for a moment.
+_NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 
 from .wmi_client import WmiClient, WmiError
 
@@ -32,7 +37,8 @@ def nvidia() -> dict | None:
     try:
         out = subprocess.run([exe, f"--query-gpu={','.join(NV_FIELDS)}",
                               "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=5, check=True)
+                             capture_output=True, text=True, timeout=5, check=True,
+                             **_NO_WINDOW)
     except (subprocess.SubprocessError, OSError):
         return None
     vals = [v.strip() for v in out.stdout.strip().splitlines()[0].split(",")]
@@ -47,7 +53,7 @@ def _driver_power_limit(exe: str) -> str | None:
     still shows the enforced 'Current Power Limit'."""
     try:
         out = subprocess.run([exe, "-q", "-d", "POWER"], capture_output=True, text=True,
-                             timeout=5, check=True).stdout
+                             timeout=5, check=True, **_NO_WINDOW).stdout
     except (subprocess.SubprocessError, OSError):
         return None
     for line in out.splitlines():

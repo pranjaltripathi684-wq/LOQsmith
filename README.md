@@ -4,7 +4,7 @@ Open-source, auditable hardware control for Lenovo LOQ laptops: a lightweight,
 transparent alternative to Lenovo Vantage and Legion Space, which Lenovo does not
 offer for LOQ Gen 9.
 
-**Status:** Windows prototype (v0.3). Developed and tested on a LOQ 15ARP9
+**Status:** Windows prototype (v0.4). Developed and tested on a LOQ 15ARP9
 (83JC, BIOS PQCN31WW, Ryzen 5 7235HS, RTX 3050 A Laptop GPU).
 
 ## Why another tool?
@@ -36,7 +36,7 @@ No ads, no account, no telemetry.
 | Fan curves (firmware `Fan_Set_Table`) | Working, verified on hardware (both fans): presets `cool`, `max` and custom 10-point curves, never slower than Lenovo's own curve |
 | Battery conservation / rapid charge | Planned |
 | Keyboard backlight, Win key / touchpad lock | Planned |
-| Tray app | Planned |
+| Tray app (tray icon + quick panel) | Working on hardware: mode switching, fan presets, live sensors, restore. Full window next |
 
 The full firmware capability map for this model is in [docs/](docs/LOQ-15ARP9-83JC-PQCN31WW.md).
 
@@ -46,6 +46,24 @@ The full firmware capability map for this model is in [docs/](docs/LOQ-15ARP9-83
   classes, even reads, for normal users)
 - Lenovo Energy Management and Gaming Feature drivers
 - Python 3.10+ and `pip install -r requirements.txt`
+
+## Tray app
+
+```powershell
+pip install -r requirements.txt     # adds PySide6
+.\loqsmith-tray                     # starts in the system tray, no console window
+```
+
+- The tray icon shows the current mode in Lenovo's colours: **Q** blue, **B** white,
+  **P** red, **C** purple. It follows Fn+Q.
+- **Left-click** opens the quick panel: power modes, fan curves (Lenovo / Cool / Max),
+  live CPU/GPU temperature and GPU power, and **Restore all**.
+- **Right-click** for a menu: switch mode, restore, quit.
+- If Lenovo Vantage is running, the panel warns you, and changes are refused unless
+  you tick "Allow changes anyway".
+- While the app runs, the Custom-mode thermal watchdog is always on.
+- The app needs administrator rights; if started without them, it offers to restart
+  itself as administrator (one UAC prompt).
 
 ## Usage
 
