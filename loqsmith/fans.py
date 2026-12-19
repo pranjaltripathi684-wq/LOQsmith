@@ -146,6 +146,11 @@ def verify(wmi: WmiClient, bios: str, force: bool = False) -> dict:
 
 def restore_table(wmi: WmiClient, values: list[int], force: bool = False) -> dict:
     target = "fan table (fan 1 / sensor 1)"
+    values = list(values or [])
+    if len(values) != POINTS or not all(isinstance(v, int) and 1 <= v <= 16 for v in values):
+        journal.record("restore", target, None, values, None, status="blocked",
+                       error="saved fan table is malformed; not written")
+        raise ValueError(f"refusing to restore a malformed fan table: {values}")
     current = get_table(wmi, 1, 1).get("fan")
     conflicts = safety.gate("restore", target, current, values, force)
     if current == list(values):

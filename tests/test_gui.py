@@ -13,11 +13,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import test_fans as tf  # noqa: E402  (stubs Windows modules, provides FanWmi/FanBase)
 
 try:
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QMetaObject, Qt
     from PySide6.QtWidgets import QApplication
     from loqsmith.gui.app import TrayApp
     from loqsmith.gui.backend import Backend
-    from loqsmith import fans, journal
+    from loqsmith import fans, journal, tuning
 except ImportError:  # pragma: no cover
     QApplication = None
 
@@ -65,7 +65,8 @@ class TestTrayApp(tf.FanBase):
 
     def test_conflict_banner_and_blocked_write(self):
         self.conflicts = ["Critical Service for Lenovo Vantage (LenovoVantageService)"]
-        self.backend._conflicts_at = 0
+        # ask the worker itself (queued), never poke its state from this thread
+        QMetaObject.invokeMethod(self.backend, "recheck_conflicts", Qt.QueuedConnection)
         self.assertTrue(wait_for(self.app, lambda: self.tray.state.get("conflicts")))
         self.assertTrue(self.panel.banner.isVisibleTo(self.panel))
         self.panel.mode_buttons["quiet"].click()
@@ -111,6 +112,116 @@ class TestTrayApp(tf.FanBase):
             self.tray._refresh.emit()
         self.assertTrue(wait_for(self.app, lambda: self.wmi.mode == 2))
         self.assertTrue(wait_for(self.app, lambda: alerts))
+
+
+
+@unittest.skipIf(QApplication is None, "PySide6 not installed")
+class TestTrayAppViaService(TestTrayApp):
+    """Every tray-app test again, but the app talks to the service protocol, as it
+    does when running as a normal user."""
+
+    def setUp(self):
+        tf.FanBase.setUp(self)
+        from loqsmith.ops import Hardware
+        from loqsmith.service import protocol
+        from loqsmith.service.client import ServiceHardware
+        from test_service import Loopback
+        from loqsmith.comthread import ThreadConfined
+        self.hw = ThreadConfined(
+            Hardware(wmi_factory=lambda: self.wmi, bios_factory=lambda: "PQCN31WW"),
+            initializer=None)
+        self.addCleanup(self.hw.close)
+        svc = ServiceHardware(Loopback(protocol.Dispatcher(self.hw, "test")))
+        self.backend = Backend(svc)
+        self.assertTrue(self.backend.via_service)
+        self.tray = TrayApp(self.app, self.backend, use_tray=False)
+        self.panel = self.tray.panel
+
+    def test_watchdog_reverts_hot_custom_mode(self):
+        # In service mode the service's own thread runs the watchdog; the app only
+        # shows the alert it reports.
+        alerts = []
+        self.backend.alert.connect(lambda t, m: alerts.append(t))
+        wait_for(self.app, lambda: self.tray.state)
+        self.wmi.mode = 0xFF
+        self.wmi.cpu_temp = 98
+        for _ in range(3):
+            self.hw.watchdog_tick()
+        self.assertEqual(self.wmi.mode, 2)
+        self.tray._refresh.emit()
+        self.assertTrue(wait_for(self.app, lambda: alerts))
+
+
+@unittest.skipIf(QApplication is None, "PySide6 not installed")
+class TestMainWindow(TestTrayApp):
+    def setUp(self):
+        super().setUp()
+        self.tray.open_full_window()
+        self.win = self.tray.window
+        self.assertTrue(wait_for(self.app, lambda: self.win.details.get("tuning")))
+
+    def tearDown(self):
+        self.win.hide()
+        super().tearDown()
+
+    def test_tuning_rows_follow_firmware_limits(self):
+        self.assertEqual(set(self.win.rows), set(tuning.KEYS))
+        boost = self.win.rows["gpu_boost"]
+        self.assertIsNotNone(boost.combo)  # discrete values -> dropdown, not a slider
+        self.assertEqual([boost.combo.itemData(i) for i in range(boost.combo.count())], [10, 15])
+        spl = self.win.rows["cpu_spl"]
+        self.assertEqual((spl.slider.minimum(), spl.slider.maximum()), (40, 70))
+        self.assertFalse(self.win.apply_btn.isEnabled())
+
+    def test_apply_tuning_changes(self):
+        boost = self.win.rows["gpu_boost"]
+        boost.combo.setCurrentIndex(boost.combo.findData(15))
+        self.win.rows["cpu_spl"].spin.setValue(45)
+        self.assertTrue(self.win.apply_btn.isEnabled())
+        self.win.apply_btn.click()
+        self.assertTrue(wait_for(self.app, lambda: self.wmi.custom[(2, 1)] == 15
+                                 and self.wmi.custom[(1, 2)] == 45))
+        self.assertEqual(self.wmi.mode, 0xFF)
+        self.assertTrue(wait_for(self.app, lambda: not self.win.apply_btn.isEnabled()))
+
+    def test_multi_change_is_all_or_nothing(self):
+        self.tray._set_features.emit({"cpu_spl": 45, "gpu_tgp": 62})  # 62 not allowed
+        self.assertTrue(wait_for(self.app, lambda: "62" in self.win.statusBar().currentMessage()))
+        self.assertEqual(self.wmi.writes, [])
+
+    def test_fan_editor_locked_until_verified_then_applies(self):
+        self.assertFalse(self.win.fan_editor.isEnabled())
+        self.assertFalse(self.win.fan_lock.isHidden())
+        self.win.request_verify_fans.emit()
+        self.assertTrue(wait_for(self.app, lambda: self.win.fan_editor.isEnabled()))
+        self.win.fan_preset_buttons["cool"].click()
+        self.assertTrue(self.win.fan_apply.isEnabled())
+        self.win.fan_apply.click()
+        self.assertTrue(wait_for(self.app, lambda: self.wmi.table[(2, 5)] == fans.PRESETS["cool"]))
+
+    def test_fan_editor_never_below_lenovo_and_monotonic(self):
+        ed = self.win.fan_editor
+        ed.set_levels([1] * 10)                       # below Lenovo's curve -> clamped
+        self.assertEqual(ed.levels, [1, 2, 3, 4, 5, 6, 7, 8, 8, 8])
+        ed.resize(800, 300)
+        ed._drag = 1
+        ed._move(ed._pt(1, 6).y())                    # raise step 2 to level 6
+        self.assertEqual(ed.levels[:4], [1, 6, 6, 6])  # later points follow
+        ed._move(ed._pt(1, 1).y())                    # try to drag below Lenovo
+        self.assertEqual(ed.levels[1], 2)
+
+    def test_history_tab_lists_attempts_including_refused(self):
+        self.tray._set_features.emit({"gpu_tgp": 62})
+        wait_for(self.app, lambda: "62" in self.win.statusBar().currentMessage())
+        self.win.tabs.setCurrentIndex(3)
+        self.win.filter.setCurrentText("blocked")
+        self.assertGreaterEqual(self.win.table.rowCount(), 1)
+        self.assertEqual(self.win.table.item(0, 1).text(), "blocked")
+
+    def test_close_hides_but_app_keeps_running(self):
+        self.win.close()
+        self.assertFalse(self.win.isVisible())
+        self.assertTrue(self.tray.thread.isRunning())
 
 
 if __name__ == "__main__":

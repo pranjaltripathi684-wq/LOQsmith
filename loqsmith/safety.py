@@ -9,6 +9,7 @@ import pythoncom
 import win32com.client
 
 from . import journal
+from .wmi_client import com_init
 from .journal import STATE_DIR
 
 SNAPSHOT = STATE_DIR / "snapshot.json"
@@ -26,7 +27,7 @@ def is_admin() -> bool:
 
 
 def running_conflicts() -> list[str]:
-    pythoncom.CoInitialize()
+    com_init()
     loc = win32com.client.Dispatch("WbemScripting.SWbemLocator")
     cim = loc.ConnectServer(".", "root\\cimv2")
     found = []

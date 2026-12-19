@@ -16,7 +16,8 @@ import unittest
 from pathlib import Path
 
 # ---- stub Windows-only modules before importing loqsmith ----
-sys.modules.setdefault("pythoncom", types.SimpleNamespace(CoInitialize=lambda: None))
+sys.modules.setdefault("pythoncom", types.SimpleNamespace(CoInitialize=lambda: None,
+                                                            com_error=OSError))
 _win32com = types.ModuleType("win32com")
 _win32com.client = types.SimpleNamespace(Dispatch=lambda *_a, **_k: None)
 sys.modules.setdefault("win32com", _win32com)

@@ -6,3 +6,6 @@ __pycache__/
 loq_probe_*.json
 logs/
 *.jsonl
+
+# update packages delivered outside git
+*.zip

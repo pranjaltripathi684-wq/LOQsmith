@@ -20,6 +20,9 @@ Changes hardware (admin terminal):
   loqsmith guard                     watchdog while you game in Custom mode
   loqsmith restore                   original values and mode
   loqsmith restore --factory         firmware defaults for Custom mode
+  loqsmith vantage pause             stop Lenovo Vantage's background services (reversible)
+  loqsmith vantage resume            put them back exactly as they were
+  loqsmith vantage status
 """
 import argparse
 import platform
@@ -225,6 +228,25 @@ def cmd_restore(wmi, args):
         print(show(e))
 
 
+def cmd_vantage(_wmi, args):
+    from loqsmith import vantage
+    ctl = vantage.WindowsServices()
+    if args.action == "status":
+        st = vantage.status(ctl)
+        print("Lenovo Vantage: " + (f"paused by LOQsmith since {st['paused_at']}"
+                                    if st["paused"] else "not paused by LOQsmith"))
+        for svc in st["services"]:
+            print(f"  {svc['display']} ({svc['name']}): {svc['now']}")
+        return
+    entries = vantage.pause(ctl) if args.action == "pause" else vantage.resume(ctl)
+    if not entries:
+        print("Nothing to do: " + ("Lenovo Vantage's services are not installed."
+                                   if args.action == "pause"
+                                   else "Lenovo Vantage was not paused by LOQsmith."))
+    for e in entries:
+        print(show(e))
+
+
 def cmd_guard(wmi, args):
     print(f"Watchdog: reverting Custom mode to {args.fallback} if CPU >= {args.cpu_max}C or "
           f"GPU >= {args.gpu_max}C for {args.strikes} readings. Ctrl+C to stop.", flush=True)
@@ -276,6 +298,8 @@ def main():
     fp.add_argument("action", choices=["show", "verify", "set", "preset"])
     fp.add_argument("values", nargs="*", help="10 levels (fan set) or a preset name")
     fp.add_argument("--force", action="store_true")
+    v = sub.add_parser("vantage")
+    v.add_argument("action", choices=["status", "pause", "resume"])
     g = sub.add_parser("guard")
     g.add_argument("--interval", type=float, default=2.0)
     g.add_argument("--cpu-max", type=int, default=watchdog.DEFAULT_CPU_MAX)
@@ -290,7 +314,9 @@ def main():
 
     handlers = {"status": cmd_status, "features": cmd_features, "sensors": cmd_sensors,
                 "watch": cmd_watch, "journal": cmd_journal, "mode": cmd_mode,
-                "tune": cmd_tune, "restore": cmd_restore, "guard": cmd_guard, "fan": cmd_fan}
+                "tune": cmd_tune, "restore": cmd_restore, "guard": cmd_guard, "fan": cmd_fan,
+                "vantage": cmd_vantage}
+    journal.use_shared_state_if_installed()
     if not safety.is_admin():
         sys.exit("error: LOQsmith needs an admin terminal. Windows blocks Lenovo's firmware "
                  "interface (even reading it) for normal users.\n"

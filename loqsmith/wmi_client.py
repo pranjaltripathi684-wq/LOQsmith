@@ -5,6 +5,8 @@
 Only typed, named calls go through here: callers pass a class name, a method
 name and named inputs. There is no generic "run anything" entry point.
 """
+import threading
+
 import pythoncom
 import win32com.client
 
@@ -13,16 +15,35 @@ class WmiError(RuntimeError):
     pass
 
 
+def com_init() -> None:
+    """Initialise COM for this thread. The service already initialises its threads as
+    multi-threaded (so one WMI connection can be shared under a lock); a second
+    initialisation in another mode is harmless and ignored."""
+    try:
+        pythoncom.CoInitialize()
+    except pythoncom.com_error:
+        pass
+
+
 class WmiClient:
     def __init__(self, namespace: str = "root\\WMI"):
-        pythoncom.CoInitialize()
+        self._owner = threading.get_ident()
+        com_init()
         loc = win32com.client.Dispatch("WbemScripting.SWbemLocator")
         try:
             self.svc = loc.ConnectServer(".", namespace)
         except Exception as e:  # noqa: BLE001
             raise WmiError(f"cannot open {namespace}: {e}") from e
 
+    def _check_thread(self) -> None:
+        # COM objects belong to the thread that created them; using them elsewhere
+        # fails with a cryptic RPC_E_WRONG_THREAD. Say what actually went wrong.
+        if threading.get_ident() != getattr(self, "_owner", threading.get_ident()):
+            raise WmiError("internal error: a WMI connection was used from a different "
+                           "thread than the one that created it")
+
     def has_class(self, cls: str) -> bool:
+        self._check_thread()
         try:
             self.svc.Get(cls)
             return True
@@ -30,6 +51,7 @@ class WmiClient:
             return False
 
     def _instance(self, cls: str):
+        self._check_thread()
         try:
             insts = list(self.svc.InstancesOf(cls))
         except Exception as e:  # noqa: BLE001
@@ -40,6 +62,7 @@ class WmiClient:
         return insts[0]
 
     def in_params(self, cls: str, method: str) -> list[str]:
+        self._check_thread()
         ip = self.svc.Get(cls).Methods_(method).InParameters
         return [p.Name for p in ip.Properties_] if ip is not None else []
 
@@ -63,6 +86,7 @@ class WmiClient:
         return {p.Name: p.Value for p in out.Properties_}
 
     def instances(self, cls: str) -> list[dict]:
+        self._check_thread()
         rows = []
         try:
             for o in self.svc.InstancesOf(cls):
@@ -76,6 +100,7 @@ class WmiClient:
 
     def next_event(self, cls: str, timeout_ms: int):
         """Block until one event of `cls` arrives; returns its properties or None."""
+        self._check_thread()
         if not hasattr(self, "_watchers"):
             self._watchers = {}
         if cls not in self._watchers:

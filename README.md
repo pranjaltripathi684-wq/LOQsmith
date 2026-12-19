@@ -4,7 +4,7 @@ Open-source, auditable hardware control for Lenovo LOQ laptops: a lightweight,
 transparent alternative to Lenovo Vantage and Legion Space, which Lenovo does not
 offer for LOQ Gen 9.
 
-**Status:** Windows prototype (v0.4). Developed and tested on a LOQ 15ARP9
+**Status:** Windows prototype (v0.6). Developed and tested on a LOQ 15ARP9
 (83JC, BIOS PQCN31WW, Ryzen 5 7235HS, RTX 3050 A Laptop GPU).
 
 ## Why another tool?
@@ -37,15 +37,43 @@ No ads, no account, no telemetry.
 | Battery conservation / rapid charge | Planned |
 | Keyboard backlight, Win key / touchpad lock | Planned |
 | Tray app (tray icon + quick panel) | Working on hardware: mode switching, fan presets, live sensors, restore. Full window next |
+| Full window (Dashboard, Tuning, Fans, History) | Built and tested offscreen; first run on hardware pending |
+| Privileged service: app runs without admin, writes attributed to the calling program | Working on hardware: runs as SYSTEM, reads the firmware, the app connects without admin, and History names the program behind each change |
+| Lenovo Vantage: one-click pause and exact resume of its background services; power-mode changes made outside LOQsmith are logged | Working on hardware: both services paused (disabled and stopped, read back), after which mode and fan changes go through |
+| Service runs its own protected copy of Python and checks its own folder permissions at startup | Working on hardware: runs from `C:\Program Files\LOQsmith\runtime`, and its own check reports only administrators can change it |
 
 The full firmware capability map for this model is in [docs/](docs/LOQ-15ARP9-83JC-PQCN31WW.md).
 
 ## Requirements
 
-- Windows 10/11 on a Lenovo LOQ, **admin terminal** (Windows blocks Lenovo's WMI
-  classes, even reads, for normal users)
+- Windows 10/11 on a Lenovo LOQ. Windows blocks Lenovo's WMI classes, even reads, for
+  normal users, so you need an **admin terminal** once to install the service (or every
+  time, if you run LOQsmith without the service)
 - Lenovo Energy Management and Gaming Feature drivers
 - Python 3.10+ and `pip install -r requirements.txt`
+
+## Security model
+
+LOQsmith is split in two: a small **service** that runs as SYSTEM and is the only part
+allowed to touch the firmware, and the **app**, which runs as a normal user. The service
+accepts only a fixed list of typed operations, checks every value against the firmware's
+own limits, and logs every attempt with the program that asked for it.
+
+The service never runs code that a normal program could change: the installer gives it
+its **own copy of Python** (with pywin32 only) in `C:\Program Files\LOQsmith`, owned by
+Administrators. At every start the service checks the owner and permissions of its code,
+its Python and its data folder, and reports any weakness in its log; the installer shows
+the result. Details, and the known limitations, are in [docs/SECURITY.md](docs/SECURITY.md).
+
+```powershell
+# one-time, from an ADMIN PowerShell in the LOQsmith folder
+# (re-run after changing the code, or after updating Python or pywin32)
+powershell -ExecutionPolicy Bypass -File .\scripts\install_service.ps1
+# then, as your normal user (also starts at login):
+.\loqsmith-tray
+```
+
+Without the service, the tray app still works if started as administrator.
 
 ## Tray app
 
@@ -59,11 +87,26 @@ pip install -r requirements.txt     # adds PySide6
 - **Left-click** opens the quick panel: power modes, fan curves (Lenovo / Cool / Max),
   live CPU/GPU temperature and GPU power, and **Restore all**.
 - **Right-click** for a menu: switch mode, restore, quit.
-- If Lenovo Vantage is running, the panel warns you, and changes are refused unless
-  you tick "Allow changes anyway".
-- While the app runs, the Custom-mode thermal watchdog is always on.
-- The app needs administrator rights; if started without them, it offers to restart
-  itself as administrator (one UAC prompt).
+- Lenovo Vantage keeps two background services running even with its window closed,
+  and they can switch your settings back. While they run, changes are refused and the
+  panel offers **Pause Vantage**: it stops those two services until you click **Resume**
+  (also in the right-click menu). Nothing is uninstalled; each service gets back exactly
+  the start type it had, and every step is in History. "Allow changes anyway" is still
+  there if you prefer to keep Vantage running.
+- Mode changes made outside LOQsmith (Fn+Q, Vantage) show up in History as "observed".
+- The Custom-mode thermal watchdog runs inside the service, so it keeps working with
+  the app closed. Without the service, it runs inside the app.
+- **Open LOQsmith** (panel button or right-click menu) opens the full window:
+  - **Dashboard**: live charts of CPU/GPU temperature and GPU power over the last 5 minutes.
+  - **Tuning**: sliders and dropdowns for CPU/GPU power and temperature limits. Each control
+    only offers values your firmware allows, and several changes are applied all-or-nothing.
+  - **Fans**: drag the 10 points of the fan curve. Lenovo's own curve is drawn as the minimum
+    and a point cannot go below it.
+  - **History**: every write attempt (applied, blocked, mismatch...) with a filter, and
+    **Restore all**.
+  - Closing the window keeps LOQsmith running in the tray.
+- With the service installed, the app runs without admin rights. Without it, the app
+  offers to install the service or to restart itself as administrator (one UAC prompt).
 
 ## Usage
 
@@ -90,10 +133,14 @@ python probe.py --getters          # full firmware capability dump to JSON
 .\loqsmith guard                   # thermal watchdog while in Custom mode
 .\loqsmith restore                 # original values and mode
 .\loqsmith restore --factory       # firmware defaults for Custom mode
+.\loqsmith vantage pause           # stop Lenovo Vantage's background services (reversible)
+.\loqsmith vantage resume          # give them back exactly the settings they had
+.\loqsmith vantage status
 ```
 
 If Vantage or Legion services are running, writes are refused (and logged as
-`blocked`) because they control the same settings. Stop them, or pass `--force`.
+`blocked`) because they control the same settings. Pause Vantage, or pass `--force`.
+Uninstalling the service also resumes Vantage if LOQsmith paused it.
 
 ### How a write is protected
 

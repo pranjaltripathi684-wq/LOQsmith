@@ -31,6 +31,10 @@ QPushButton:disabled { color: #4b5563; }
 QPushButton#primary { background: #1f2937; }
 QFrame#banner { background: #2a2111; border: 1px solid #6b4f12; border-radius: 8px; }
 QFrame#banner QLabel { color: #fbbf24; }
+QFrame#banner QPushButton { background: #3a2d10; border-color: #8a6516; color: #fde68a; }
+QLabel#paused { color: #9ca3af; font-size: 11px; }
+QPushButton#link { background: transparent; border: none; color: #93c5fd; padding: 0 2px;
+                   font-size: 11px; text-decoration: underline; }
 QCheckBox { color: #fbbf24; font-size: 11px; }
 QFrame#card { background: #151820; border: 1px solid #222631; border-radius: 10px; }
 """
@@ -54,6 +58,8 @@ class QuickPanel(QWidget):
     request_fans = Signal(str)
     request_restore = Signal()
     override_changed = Signal(bool)
+    request_pause_vantage = Signal()
+    request_resume_vantage = Signal()
     open_full = Signal()
     visibility_changed = Signal(bool)
 
@@ -87,11 +93,33 @@ class QuickPanel(QWidget):
         bl.setContentsMargins(10, 8, 10, 8)
         self.banner_text = QLabel(wordWrap=True)
         bl.addWidget(self.banner_text)
-        self.override = QCheckBox("Allow changes anyway (Vantage may undo them)")
+        brow = QHBoxLayout()
+        self.pause_btn = QPushButton("Pause Vantage")
+        self.pause_btn.setToolTip("Stops Lenovo Vantage's background services until you resume "
+                                  "them. Nothing is uninstalled, and every step is logged.")
+        self.pause_btn.clicked.connect(self.request_pause_vantage)
+        brow.addWidget(self.pause_btn)
+        self.override = QCheckBox("Allow changes anyway")
+        self.override.setToolTip("Write even while Vantage runs. It may undo your changes.")
         self.override.toggled.connect(self.override_changed)
-        bl.addWidget(self.override)
+        brow.addWidget(self.override)
+        brow.addStretch()
+        bl.addLayout(brow)
         self.banner.hide()
         lay.addWidget(self.banner)
+
+        # Vantage paused by LOQsmith
+        self.paused_row = QWidget()
+        prow = QHBoxLayout(self.paused_row)
+        prow.setContentsMargins(0, 0, 0, 0)
+        prow.addWidget(QLabel("Lenovo Vantage is paused by LOQsmith.", objectName="paused"))
+        self.resume_btn = QPushButton("Resume it", objectName="link")
+        self.resume_btn.setCursor(Qt.PointingHandCursor)
+        self.resume_btn.clicked.connect(self.request_resume_vantage)
+        prow.addWidget(self.resume_btn)
+        prow.addStretch()
+        self.paused_row.hide()
+        lay.addWidget(self.paused_row)
 
         # power modes
         lay.addWidget(QLabel("POWER MODE", objectName="section"))
@@ -184,13 +212,14 @@ class QuickPanel(QWidget):
         conflicts = st.get("conflicts") or []
         if conflicts:
             self.banner_text.setText(f"⚠ {friendly_conflicts(conflicts)} is running and "
-                                     "controls the same settings.")
+                                     "controls the same settings, so changes are refused.")
             self.override.blockSignals(True)
             self.override.setChecked(bool(st.get("allow_override")))
             self.override.blockSignals(False)
             self.banner.show()
         else:
             self.banner.hide()
+        self.paused_row.setVisible(bool(st.get("vantage_paused")) and not conflicts)
         self.adjustSize()
 
     @Slot(str, str)
@@ -200,7 +229,8 @@ class QuickPanel(QWidget):
 
     @Slot(bool)
     def set_busy(self, busy: bool) -> None:
-        for b in [*self.mode_buttons.values(), *self.fan_buttons.values(), self.restore_btn]:
+        for b in [*self.mode_buttons.values(), *self.fan_buttons.values(), self.restore_btn,
+                  self.pause_btn, self.resume_btn]:
             b.setEnabled(not busy)
 
     # ---- placement ---------------------------------------------------------------

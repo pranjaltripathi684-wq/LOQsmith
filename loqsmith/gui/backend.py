@@ -1,20 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pranjal Tripathi
-"""Firmware worker for the tray app.
+"""Worker for the tray app.
 
-Lives in its own QThread. Every firmware call goes through this object, so calls
-are serialised (never two writes at once) and the UI never blocks on WMI. All
-writes go through the same loqsmith functions as the CLI: same validation,
-same journal, same restore.
+Lives in its own QThread so the UI never blocks. It drives one "hardware" object:
+  * service.client.ServiceHardware - the normal case: the app runs as a normal user
+    and every request goes to the LOQsmith service (which journals the caller);
+  * ops.Hardware - fallback when no service is installed and the app runs as admin.
+Both expose the same methods and raise the same exceptions, so this code doesn't care.
 """
-import time
-
 from PySide6.QtCore import QObject, Signal, Slot
 
-from .. import actions, fans, journal, power, safety, sensors, watchdog
-from ..wmi_client import WmiClient, WmiError
+from .. import journal
+from ..ops import Hardware
+from ..wmi_client import WmiError
 
-FAN_CHOICES = ("lenovo", *fans.PRESETS)
+_UNSET = object()
 
 
 class Backend(QObject):
@@ -22,37 +22,39 @@ class Backend(QObject):
     result = Signal(str, str)     # level ("ok" | "warn" | "error"), message
     busy = Signal(bool)
     alert = Signal(str, str)      # title, message (tray notification)
+    details = Signal(dict)        # tunables + fan data for the full window
 
-    def __init__(self, wmi_factory=WmiClient, bios_factory=actions.bios_version):
+    def __init__(self, hardware=None, wmi_factory=None, bios_factory=None):
         super().__init__()
-        self._wmi_factory = wmi_factory
-        self._bios_factory = bios_factory
-        self._wmi = None
-        self._bios = None
+        if hardware is None:
+            kw = {}
+            if wmi_factory is not None:
+                kw["wmi_factory"] = wmi_factory
+            if bios_factory is not None:
+                kw["bios_factory"] = bios_factory
+            hardware = Hardware(**kw)
+        self.hw = hardware
+        self.via_service = bool(getattr(hardware, "uses_service", False))
         self.allow_override = False   # write even while Vantage/Legion services run
         self.gpu_details = False      # poll nvidia-smi (keeps the dGPU awake)
-        self._conflicts: list[str] = []
-        self._conflicts_at = 0.0
-        self._hot = 0
+        self.details_wanted = False   # full window open: reload details after writes
+        self._seen_alert = _UNSET
 
     # ---- helpers -------------------------------------------------------------
-
-    def _w(self) -> WmiClient:
-        if self._wmi is None:
-            self._wmi = self._wmi_factory()
-        return self._wmi
-
-    def _bios_version(self) -> str:
-        if self._bios is None:
-            self._bios = self._bios_factory()
-        return self._bios
 
     def _report(self, label: str, entries) -> None:
         if isinstance(entries, dict):
             entries = [entries]
+        if not entries:
+            self.result.emit("ok", f"{label}: nothing to do")
+            return
         statuses = [journal.status_of(e) for e in entries]
         if any(s in ("failed", "mismatch") for s in statuses):
             bad = next(e for e in entries if journal.status_of(e) in ("failed", "mismatch"))
+            if str(bad.get("action", "")).startswith("vantage_"):
+                self.result.emit("error", f"{label}: {bad.get('target')} did not change "
+                                          f"({bad.get('error') or bad.get('readback')}).")
+                return
             self.result.emit("error", f"{label}: the firmware did not accept "
                                       f"{bad.get('target', 'the change')}. Nothing else changed.")
         elif any(s == "blocked" for s in statuses):
@@ -63,98 +65,120 @@ class Backend(QObject):
         else:
             self.result.emit("ok", f"{label}: already set")
 
-    def _run(self, label: str, fn) -> None:
+    def _run(self, label: str, fn, after=None) -> None:
         self.busy.emit(True)
         try:
-            self._report(label, fn())
+            out = fn()
+            self._report(label, out)
+            if after:
+                after(out)
+        except WmiError as e:          # before RuntimeError: WmiError subclasses it
+            self.result.emit("error", f"{label}: {e}")
         except RuntimeError as e:      # blocked by a safety gate (conflicts, not verified)
             self.result.emit("warn", f"{label}: {str(e).splitlines()[0]}")
         except ValueError as e:        # refused: outside firmware limits
             self.result.emit("warn", f"{label}: {e}")
-        except WmiError as e:
+        except Exception as e:  # noqa: BLE001 - e.g. the service stopped responding
             self.result.emit("error", f"{label}: {e}")
         finally:
             self.busy.emit(False)
             self.refresh()
+            if self.details_wanted:
+                self.load_details()
 
     # ---- slots (called from the UI thread via queued signals) ---------------
 
     @Slot()
     def refresh(self) -> None:
         try:
-            w = self._w()
-            mode = power.get_mode(w)
-            s = sensors.read(w, include_nvidia=self.gpu_details)
-            now = time.monotonic()
-            if now - self._conflicts_at > 10:
-                self._conflicts = safety.running_conflicts()
-                self._conflicts_at = now
-            try:
-                levels = fans.get_table(w, 1, 1)["fan"]
-            except (WmiError, KeyError):
-                levels = None
-            self._watchdog(w, mode, s)
-            self.state.emit({
-                "mode": mode,
-                "mode_name": power.name_of(mode),
-                "sensors": s,
-                "fan_levels": levels,
-                "fan_choice": self._fan_choice(w, levels),
-                "conflicts": list(self._conflicts),
-                "allow_override": self.allow_override,
-            })
+            st = self.hw.state(gpu_details=self.gpu_details)
+            if not self.via_service:
+                self.hw.watchdog_tick(st)            # the service runs its own
+                st["last_alert"] = self.hw.last_alert
+            alert = st.get("last_alert")
+            if self._seen_alert is _UNSET:
+                self._seen_alert = alert             # don't replay alerts from before launch
+            elif alert and alert != self._seen_alert:
+                self._seen_alert = alert
+                self.alert.emit("LOQsmith switched to Balanced", alert[1])
+            st["allow_override"] = self.allow_override
+            st["via_service"] = self.via_service
+            self.state.emit(st)
         except Exception as e:  # noqa: BLE001 - never let polling kill the worker
             self.result.emit("error", f"Could not read the hardware: {e}")
 
-    def _fan_choice(self, w, levels) -> str | None:
-        if not levels:
-            return None
-        for name, preset in fans.PRESETS.items():
-            if levels == preset:
-                return name
+    @Slot()
+    def recheck_conflicts(self) -> None:
+        """Re-scan for Vantage/Legion services now instead of waiting up to 10 s."""
         try:
-            if levels == fans.baseline(w):
-                return "lenovo"
-        except (WmiError, KeyError):
-            pass
-        return "custom"
-
-    def _watchdog(self, w, mode: int, s: dict) -> None:
-        """Same rule as `loqsmith guard`, running whenever the tray app is open."""
-        cpu, gpu = s.get("cpu_temp_c") or 0, s.get("gpu_temp_c") or 0
-        hot = cpu >= watchdog.DEFAULT_CPU_MAX or gpu >= watchdog.DEFAULT_GPU_MAX
-        self._hot = self._hot + 1 if hot else 0
-        if self._hot >= 3 and mode == power.CUSTOM:
-            power.set_mode_value(w, power.MODES["balanced"], force=True,
-                                 action="watchdog_revert")
-            self._hot = 0
-            self.alert.emit("LOQsmith switched to Balanced",
-                            f"CPU {cpu} C / GPU {gpu} C stayed too hot in Custom mode.")
+            self.hw.recheck_conflicts()
+        finally:
+            self.refresh()
 
     @Slot(str)
     def set_mode(self, name: str) -> None:
         self._run(f"{name.title()} mode",
-                  lambda: power.set_mode(self._w(), name, force=self.allow_override))
+                  lambda: self.hw.set_mode(name, force=self.allow_override))
 
     @Slot(str)
     def set_fans(self, choice: str) -> None:
-        def do():
-            w = self._w()
-            if choice == "lenovo":
-                return fans.restore_table(w, fans.baseline(w), force=self.allow_override)
-            return fans.set_curve(w, fans.PRESETS[choice], self._bios_version(),
-                                  force=self.allow_override)
-        self._run("Lenovo fan curve" if choice == "lenovo" else f"{choice.title()} fan curve", do)
+        self._run("Lenovo fan curve" if choice == "lenovo" else f"{choice.title()} fan curve",
+                  lambda: self.hw.fan_preset(choice, force=self.allow_override))
 
     @Slot()
     def restore_all(self) -> None:
-        self._run("Restored original settings", lambda: actions.restore_all(
-            self._w(), self._bios_version(), force=self.allow_override))
+        self._run("Restored original settings",
+                  lambda: self.hw.restore(force=self.allow_override))
 
     @Slot(bool)
     def set_allow_override(self, allow: bool) -> None:
         self.allow_override = allow
 
+    @Slot()
+    def pause_vantage(self) -> None:
+        self._run("Pause Lenovo Vantage", self.hw.vantage_pause)
+
+    @Slot()
+    def resume_vantage(self) -> None:
+        self._run("Resume Lenovo Vantage", self.hw.vantage_resume)
+
     @Slot(bool)
     def set_gpu_details(self, on: bool) -> None:
         self.gpu_details = on
+
+    # ---- full window -----------------------------------------------------------------
+
+    @Slot(bool)
+    def set_details_wanted(self, on: bool) -> None:
+        self.details_wanted = on
+        if on:
+            self.load_details()
+
+    @Slot()
+    def load_details(self) -> None:
+        try:
+            self.details.emit(self.hw.details())
+        except Exception as e:  # noqa: BLE001
+            self.result.emit("error", f"Could not read settings: {e}")
+
+    @Slot(dict)
+    def set_features(self, changes: dict) -> None:
+        self._run(f"{len(changes)} setting(s)",
+                  lambda: self.hw.set_features(changes, force=self.allow_override))
+
+    @Slot(str)
+    def apply_tuning_preset(self, name: str) -> None:
+        self._run(f"{name} preset", lambda: self.hw.tuning_preset(name, force=self.allow_override))
+
+    @Slot(list)
+    def set_fan_curve(self, levels: list) -> None:
+        self._run("Fan curve", lambda: self.hw.fan_curve(levels, force=self.allow_override))
+
+    @Slot()
+    def verify_fans(self) -> None:
+        def after(e):
+            if e.get("changed"):
+                self.alert.emit("Fan format NOT confirmed",
+                                "LOQsmith switched to Balanced. Avoid Custom mode for now.")
+        self._run("Fan format check", lambda: self.hw.fan_verify(force=self.allow_override),
+                  after=after)
