@@ -72,7 +72,7 @@ def _service():
     try:
         from loqsmith.service.client import ServiceHardware
         from loqsmith.service.pipe import PipeClient, service_available
-        client = PipeClient(timeout_ms=1500)
+        client = PipeClient()
         if not service_available(client):
             return None
         journal.set_state_dir(journal.SHARED_STATE_DIR)
@@ -145,6 +145,8 @@ def cmd_status(s: Session, _args):
     print("Control    : " + ("through the LOQsmith service (no admin needed)" if s.via_service
                              else "direct firmware access (admin terminal)"))
     print(f"Power mode : {st['mode_name']} ({st['mode']})")
+    if st.get("read_only"):
+        print(f"Read-only  : {st['read_only']}")
     conflicts = st.get("conflicts") or []
     print(f"Conflicts  : {', '.join(conflicts) if conflicts else 'none'}")
     if st.get("vantage_paused"):

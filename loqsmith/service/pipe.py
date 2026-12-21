@@ -13,8 +13,12 @@ Security properties:
   * The client connects with SECURITY_IDENTIFICATION, so the server can identify but
     never impersonate it.
   * Each request is attributed to the calling program (exe path, pid, user).
+  * Every wait on a client has a time limit. There is one pipe instance, so without it a
+    program that connected and then sent nothing, or never read its answer, would keep
+    every other program (and the tray app) waiting for as long as it liked.
 """
 import json
+import time
 
 from . import protocol
 
@@ -28,14 +32,25 @@ FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 SECURITY_SQOS_PRESENT = 0x00100000
 SECURITY_IDENTIFICATION = 0x00010000
 ERROR_FILE_NOT_FOUND = 2
+ERROR_SEM_TIMEOUT = 121
 ERROR_PIPE_BUSY = 231
+ERROR_NO_DATA = 232             # connected and gone again before the server looked
 ERROR_MORE_DATA = 234
 ERROR_PIPE_CONNECTED = 535
+ERROR_IO_PENDING = 997
 BUFFER = 64 * 1024
+# How long the service waits for one client. The app sends its request right after
+# connecting and reads the answer at once, so both take milliseconds.
+REQUEST_TIMEOUT_MS = 2000
+REPLY_TIMEOUT_MS = 2000
 
 
 class ServiceUnavailable(RuntimeError):
     pass
+
+
+class ClientTooSlow(RuntimeError):
+    """A client did not send its request, or read its answer, in time."""
 
 
 def _read_message(handle, limit: int) -> bytes:
@@ -78,22 +93,32 @@ class PipeClient(ClientBase):
         self.timeout_ms = timeout_ms
 
     def _open(self):
+        """Connect, waiting up to timeout_ms while the service answers other programs."""
         import pywintypes
         import win32file
         import win32pipe
-        try:
-            h = win32file.CreateFile(
-                self.name, win32file.GENERIC_READ | win32file.GENERIC_WRITE, 0, None,
-                win32file.OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, None)
-        except pywintypes.error as e:
-            if e.winerror == ERROR_FILE_NOT_FOUND:
-                raise ServiceUnavailable("the LOQsmith service is not running") from e
-            if e.winerror != ERROR_PIPE_BUSY:
-                raise
-            win32pipe.WaitNamedPipe(self.name, self.timeout_ms)
-            h = win32file.CreateFile(
-                self.name, win32file.GENERIC_READ | win32file.GENERIC_WRITE, 0, None,
-                win32file.OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, None)
+        deadline = time.monotonic() + self.timeout_ms / 1000
+        while True:
+            try:
+                h = win32file.CreateFile(
+                    self.name, win32file.GENERIC_READ | win32file.GENERIC_WRITE, 0, None,
+                    win32file.OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                    None)
+                break
+            except pywintypes.error as e:
+                if e.winerror == ERROR_FILE_NOT_FOUND:
+                    raise ServiceUnavailable("the LOQsmith service is not running") from e
+                if e.winerror != ERROR_PIPE_BUSY:
+                    raise
+            left = int((deadline - time.monotonic()) * 1000)
+            try:
+                if left <= 0:
+                    raise ServiceUnavailable("the LOQsmith service is busy; try again")
+                # Free again is not enough: another program may connect first, so try again.
+                win32pipe.WaitNamedPipe(self.name, left)
+            except pywintypes.error as e:
+                if e.winerror != ERROR_SEM_TIMEOUT:
+                    raise
         win32pipe.SetNamedPipeHandleState(h, win32pipe.PIPE_READMODE_MESSAGE, None, None)
         return h
 
@@ -120,7 +145,7 @@ class PipeClient(ClientBase):
 
 def service_available(client: ClientBase | None = None) -> bool:
     try:
-        (client or PipeClient(timeout_ms=1000)).call("ping")
+        (client or PipeClient()).call("ping")
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -162,8 +187,11 @@ class PipeServer:
         self.name = name
         self.log = log
         self.handle = None
+        self.request_timeout_ms = REQUEST_TIMEOUT_MS
+        self.reply_timeout_ms = REPLY_TIMEOUT_MS
 
     def _create(self):
+        import win32file
         import win32pipe
         import win32security
         sa = win32security.SECURITY_ATTRIBUTES()
@@ -171,14 +199,122 @@ class PipeServer:
             PIPE_SDDL, win32security.SDDL_REVISION_1)
         return win32pipe.CreateNamedPipe(
             self.name,
-            win32pipe.PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            win32pipe.PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE
+            | win32file.FILE_FLAG_OVERLAPPED,
             win32pipe.PIPE_TYPE_MESSAGE | win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_WAIT
             | PIPE_REJECT_REMOTE_CLIENTS,
             1, BUFFER, BUFFER, 0, sa)
 
-    def serve_forever(self) -> None:
+    # ---- I/O with a time limit ---------------------------------------------------------
+
+    @staticmethod
+    def _finish(handle, ov, timeout_ms: int) -> int:
+        """Wait for one overlapped operation; bytes moved. Past the limit it is cancelled,
+        and has really ended (its buffer is free again) before ClientTooSlow is raised."""
+        import pywintypes
+        import win32event
+        import win32file
+        if win32event.WaitForSingleObject(ov.hEvent, timeout_ms) != win32event.WAIT_OBJECT_0:
+            win32file.CancelIo(handle)
+            try:
+                win32file.GetOverlappedResult(handle, ov, True)
+            except pywintypes.error:
+                pass                                       # normally "operation aborted"
+            raise ClientTooSlow()
+        return win32file.GetOverlappedResult(handle, ov, False)
+
+    @staticmethod
+    def _overlapped():
+        import pywintypes
+        import win32event
+        ov = pywintypes.OVERLAPPED()
+        ov.hEvent = win32event.CreateEvent(None, True, False, None)
+        return ov
+
+    def _connect(self, h) -> bool:
+        """Wait (without limit) for a client. False if it had already left again."""
+        import pywintypes
+        import win32event
+        import win32pipe
+        ov = self._overlapped()
+        try:
+            if win32pipe.ConnectNamedPipe(h, ov) == ERROR_IO_PENDING:
+                self._finish(h, ov, win32event.INFINITE)
+        except pywintypes.error as e:
+            if e.winerror == ERROR_PIPE_CONNECTED:
+                return True
+            # The pipe must be disconnected before the next try: without that, a client
+            # gone before this call made every later call fail too, forever.
+            if e.winerror != ERROR_NO_DATA:
+                self.log(f"connect failed: {e}")
+                time.sleep(1)                              # never spin on an unknown error
+            return False
+        return True
+
+    def _read_request(self, h) -> bytes:
         import pywintypes
         import win32file
+        deadline = time.monotonic() + self.request_timeout_ms / 1000
+        chunks, total = [], 0
+        while True:
+            ov = self._overlapped()
+            buf = win32file.AllocateReadBuffer(BUFFER)
+            win32file.ReadFile(h, buf, ov)
+            left = max(0, int((deadline - time.monotonic()) * 1000))
+            more = False
+            try:
+                n = self._finish(h, ov, left)
+            except pywintypes.error as e:
+                if e.winerror != ERROR_MORE_DATA:
+                    raise
+                n, more = BUFFER, True                     # a full buffer, message goes on
+            chunks.append(bytes(buf[:n]))
+            total += n
+            if total > protocol.MAX_MESSAGE:
+                raise protocol.ProtocolError("invalid", "message too large")
+            if not more:
+                return b"".join(chunks)
+
+    def _send_reply(self, h, reply: bytes) -> None:
+        """Send the answer and wait until the client has it: disconnecting throws away
+        whatever it has not read. FlushFileBuffers would wait too, but without a limit, so
+        wait for the client to close its end instead, which it does right after reading."""
+        import pywintypes
+        import win32file
+        ov = self._overlapped()
+        win32file.WriteFile(h, reply, ov)
+        self._finish(h, ov, self.reply_timeout_ms)
+        ov = self._overlapped()
+        try:
+            win32file.ReadFile(h, win32file.AllocateReadBuffer(1), ov)
+            self._finish(h, ov, self.reply_timeout_ms)
+        except pywintypes.error:
+            pass                                           # closed: it has the answer
+
+    # ---- serving -----------------------------------------------------------------------
+
+    def _serve_client(self, h) -> None:
+        import pywintypes
+        caller = describe_client(h)
+        try:
+            try:
+                reply = self.handler(self._read_request(h), caller)
+            except protocol.ProtocolError as e:
+                reply = protocol.encode(protocol.error_response(e.kind, str(e)))
+        except ClientTooSlow:
+            self.log(f"disconnected {caller}: it sent no complete request in time")
+            return
+        except pywintypes.error as e:
+            self.log(f"client error: {caller}: {e}")
+            return
+        try:
+            self._send_reply(h, reply)
+        except ClientTooSlow:
+            self.log(f"disconnected {caller}: it did not take its answer in time")
+        except pywintypes.error as e:
+            self.log(f"write failed: {caller}: {e}")
+
+    def serve_forever(self) -> None:
         import win32pipe
         # Raises if another process already owns the name: refuse to run rather than
         # share a pipe name with an unknown server.
@@ -186,25 +322,7 @@ class PipeServer:
         self.log(f"listening on {self.name}")
         while True:
             try:
-                win32pipe.ConnectNamedPipe(h, None)
-            except pywintypes.error as e:
-                if e.winerror != ERROR_PIPE_CONNECTED:
-                    self.log(f"connect failed: {e}")
-                    continue
-            try:
-                raw = _read_message(h, protocol.MAX_MESSAGE)
-                caller = describe_client(h)
-                reply = self.handler(raw, caller)
-            except protocol.ProtocolError as e:
-                reply = protocol.encode(protocol.error_response(e.kind, str(e)))
-            except pywintypes.error as e:
-                self.log(f"client error: {e}")
-                reply = None
-            try:
-                if reply is not None:
-                    win32file.WriteFile(h, reply)
-                    win32file.FlushFileBuffers(h)
-            except pywintypes.error as e:
-                self.log(f"write failed: {e}")
+                if self._connect(h):
+                    self._serve_client(h)
             finally:
                 win32pipe.DisconnectNamedPipe(h)

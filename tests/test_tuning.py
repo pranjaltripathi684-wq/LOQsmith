@@ -25,12 +25,15 @@ sys.modules.setdefault("win32com", _win32com)
 sys.modules.setdefault("win32com.client", _win32com.client)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from loqsmith import journal, power, safety, tuning, watchdog  # noqa: E402
+from loqsmith import journal, machine, power, safety, tuning, watchdog  # noqa: E402
 from loqsmith.features import decode  # noqa: E402
 from loqsmith.wmi_client import WmiError  # noqa: E402
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "loq15arp9_pqcn31ww.json")
                      .read_text(encoding="utf-8"))
+
+
+TESTED_LAPTOP = machine.Machine("LENOVO", "83JC", "PQCN31WW", "LOQ 15ARP9")
 
 
 class FakeWmi:
@@ -93,6 +96,8 @@ class Base(unittest.TestCase):
         os.environ["LOQSMITH_USER_DIR"] = str(state / "user")
         self.conflicts = []
         safety.running_conflicts = lambda: list(self.conflicts)
+        # the laptop the simulated firmware comes from, whatever these tests run on
+        machine._known = TESTED_LAPTOP
         self.wmi = FakeWmi()
 
     def tearDown(self):

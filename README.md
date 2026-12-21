@@ -4,7 +4,7 @@ Open-source, auditable hardware control for Lenovo LOQ laptops: a lightweight,
 transparent alternative to Lenovo Vantage and Legion Space, which Lenovo does not
 offer for LOQ Gen 9.
 
-**Status:** Windows prototype (v0.10). Developed and tested on a LOQ 15ARP9
+**Status:** Windows prototype (v0.10.1). Developed and tested on a LOQ 15ARP9
 (83JC, BIOS PQCN31WW, Ryzen 5 7235HS, RTX 3050 A Laptop GPU).
 
 ## Why another tool?
@@ -37,8 +37,9 @@ No ads, no account, no telemetry.
 | Battery: conservation (stops at about 80%), normal, rapid charge; health and cycle count | Working on hardware: every mode change read back correctly |
 | Keyboard backlight (off / low / high), Fn lock, Win-key lock, touchpad lock | Keyboard light and Fn lock working on hardware. The light is set through Lenovo's lighting interface (as Lenovo's own software does) and checked through the Energy driver, so Fn+Space continues from the new level: verified on hardware. Win-key and touchpad lock pending |
 | Built-in screen refresh rate (60 / 75 / 100 / 120 / 144 Hz) | Working on hardware, with a Lenovo-style popup for each change |
-| Tray app (tray icon + quick panel) | Working on hardware: mode switching, fan presets, live sensors, restore. Full window next |
-| Full window (Dashboard, Tuning, Fans, History) | Built and tested offscreen; first run on hardware pending |
+| Tray app (tray icon + quick panel) | Working on hardware: mode switching, fan presets, live sensors, restore |
+| Full window (Dashboard, Games, Tuning, Fans, Device, Automation, History) | Working on hardware: keyboard light and Fn lock changed from its Device tab. Applying limits from the Tuning tab and hand-drawn fan curves from the Fans tab: tested in simulation, first run on hardware pending |
+| Read-only on laptops and BIOS versions LOQsmith has not been tested on | Built and tested (simulated laptops); this laptop is recognised as tested |
 | Privileged service: app runs without admin, writes attributed to the calling program | Working on hardware: runs as SYSTEM, reads the firmware, the app connects without admin, and History names the program behind each change |
 | Lenovo Vantage: one-click pause and exact resume of its background services; power-mode changes made outside LOQsmith are logged | Working on hardware: both services paused (disabled and stopped, read back), after which mode and fan changes go through |
 | Automatic profiles: rules for "on battery", "plugged in" and "while this game runs" that change power mode, fans, battery mode, keyboard light and refresh rate, and put things back afterwards | Working on hardware: unplugging applied the battery rule about 4 s later and plugging in put every setting back, each change in History with the rule's name. Game rules tested in simulation |
@@ -56,6 +57,22 @@ The full firmware capability map for this model is in [docs/](docs/LOQ-15ARP9-83
   time, if you run LOQsmith without the service)
 - Lenovo Energy Management and Gaming Feature drivers
 - Python 3.10+ and `pip install -r requirements.txt`
+
+### Which laptops it can change
+
+LOQsmith's setting numbers were worked out and checked on one laptop with one BIOS, and
+another model or BIOS may use the same numbers for something else. So it changes Lenovo
+settings only on this combination:
+
+| Laptop | Machine type | BIOS |
+|---|---|---|
+| Lenovo LOQ 15ARP9 | 83JC | PQCN31WW |
+
+Anywhere else it is **read-only**: it shows what it can read, says why, and refuses and logs
+every change to a Lenovo setting. `--force` and "Allow changes anyway" do not get around
+that. A BIOS update therefore makes LOQsmith read-only until the new version has been
+tested. The screen's refresh rate still works, because it is an ordinary Windows setting,
+and Lenovo Vantage can still be resumed if LOQsmith paused it.
 
 ## Security model
 
@@ -240,16 +257,18 @@ Uninstalling the service also resumes Vantage if LOQsmith paused it.
 
 ### How a write is protected
 
-1. The value is checked against the firmware's own min/max, allowed-value list or
+1. The laptop and its BIOS must be ones LOQsmith was tested on (see above).
+2. The value is checked against the firmware's own min/max, allowed-value list or
    step. Invalid values are refused before anything is written.
-2. Conflicting Lenovo software is detected.
-3. The value before LOQsmith's first change is saved for `restore`.
-4. The value is written, read back and logged as `applied`, `mismatch`, `failed`,
+3. Conflicting Lenovo software is detected.
+4. The value before LOQsmith's first change is saved for `restore`.
+5. The value is written, read back and logged as `applied`, `mismatch`, `failed`,
    `blocked` or `noop`.
-5. `guard` switches Custom mode back to Balanced if the CPU (95 C) or GPU (85 C)
+6. `guard` switches Custom mode back to Balanced if the CPU (95 C) or GPU (85 C)
    stays hot for 3 readings.
 
-The journal and snapshot live in `%LOCALAPPDATA%\LOQsmith\`.
+The journal and snapshot live in `C:\ProgramData\LOQsmith\`, or in
+`%LOCALAPPDATA%\LOQsmith\` if the service was never installed.
 
 ## Project layout
 

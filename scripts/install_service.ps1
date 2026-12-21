@@ -101,8 +101,8 @@ $out | ForEach-Object { Write-Host $_ }
 # depending on Windows' default-owner policy, could end up owned by you)
 $rtpy  = Join-Path $stage "runtime\python.exe"
 $probe = "import os, sys; os.environ['LOQSMITH_STATE_DIR'] = r'$state'; sys.path.insert(0, r'$stage'); " +
-         "import pythoncom, pywintypes, win32api, win32com.client, win32con, win32file, win32pipe, win32security, win32service; " +
-         "import loqsmith.devices, loqsmith.display, loqsmith.energy, loqsmith.framerate, loqsmith.integrity, loqsmith.ops, loqsmith.vantage, loqsmith.service.__main__, loqsmith.service.check, loqsmith.service.pipe, loqsmith.service.protocol; " +
+         "import pythoncom, pywintypes, win32api, win32com.client, win32con, win32event, win32file, win32pipe, win32security, win32service; " +
+         "import loqsmith.devices, loqsmith.display, loqsmith.energy, loqsmith.framerate, loqsmith.integrity, loqsmith.machine, loqsmith.ops, loqsmith.vantage, loqsmith.service.__main__, loqsmith.service.check, loqsmith.service.pipe, loqsmith.service.protocol; " +
          "assert os.path.normcase(sys.prefix) == os.path.normcase(r'$stage\runtime'), 'runs from ' + sys.prefix; " +
          "print('Copy works on its own:', sys.prefix)"
 $out = Invoke-Native { & $rtpy -I -B -c $probe 2>&1 }

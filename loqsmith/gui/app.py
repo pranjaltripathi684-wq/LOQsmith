@@ -179,9 +179,9 @@ class TrayApp(QObject):
         # wait for the menu to close first, or it takes the focus back
         show.triggered.connect(lambda: QTimer.singleShot(150, self.open_panel))
         menu.addAction(show)
-        restore = QAction("Restore all", menu)
-        restore.triggered.connect(self._restore)
-        menu.addAction(restore)
+        self.restore_action = QAction("Restore all", menu)
+        self.restore_action.triggered.connect(self._restore)
+        menu.addAction(self.restore_action)
         # shown only while Vantage is running or paused by LOQsmith (see on_state)
         self.vantage_action = QAction("Pause Lenovo Vantage", menu)
         self.vantage_action.triggered.connect(self._toggle_vantage)
@@ -265,12 +265,15 @@ class TrayApp(QObject):
                                  f"CPU {s.get('cpu_temp_c', '?')}°C  GPU {s.get('gpu_temp_c', '?')}°C")
             if name in getattr(self, "mode_actions", {}):
                 self.mode_actions[name].setChecked(True)
+        for a in [*getattr(self, "mode_actions", {}).values(),
+                  *filter(None, [getattr(self, "restore_action", None)])]:
+            a.setEnabled(not st.get("read_only"))
         action = getattr(self, "vantage_action", None)
         if action is not None:
             paused, conflicts = bool(st.get("vantage_paused")), bool(st.get("conflicts"))
             action.setText("Resume Lenovo Vantage" if paused and not conflicts
                            else "Pause Lenovo Vantage")
-            action.setVisible(paused or conflicts)
+            action.setVisible(paused or (conflicts and not st.get("read_only")))
 
     def _toggle_vantage(self) -> None:
         # same rule as the menu text in on_state: running again (e.g. after Windows Update)
@@ -344,7 +347,7 @@ def _connect_service():
     try:
         from ..service.client import ServiceHardware
         from ..service.pipe import PipeClient, service_available
-        client = PipeClient(timeout_ms=1500)
+        client = PipeClient()
         if not service_available(client):
             return None
         # read the service's journal (in ProgramData, readable by users) for History

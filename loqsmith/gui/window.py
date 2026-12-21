@@ -71,6 +71,7 @@ QPushButton:hover { border-color: #4b5563; }
 QPushButton:checked { background: #1f2937; border: 1px solid ACCENT; color: #ffffff; }
 QPushButton#primary { background: #4c1d95; border-color: #7c3aed; color: #ffffff; }
 QPushButton:disabled { color: #4b5563; background: #14161b; }
+QPushButton#primary:disabled { color: #4b5563; background: #14161b; border-color: #2b303b; }
 QComboBox, QSpinBox { background: #1a1d24; border: 1px solid #2b303b; border-radius: 6px;
                       padding: 4px 8px; min-width: 70px; }
 QSlider::groove:horizontal { height: 4px; background: #2b303b; border-radius: 2px; }
@@ -85,6 +86,9 @@ QLineEdit { background: #151820; border: 1px solid #2b303b; border-radius: 6px;
 QCheckBox { color: #d1d5db; }
 QStatusBar { color: #9ca3af; }
 """
+
+
+CHECKED = "Every change is checked against the firmware's limits, read back, and logged."
 
 
 def card() -> QFrame:
@@ -198,6 +202,7 @@ class MainWindow(QMainWindow):
         self.resize(980, 720)
         self.history = {k: deque(maxlen=150) for k in ("cpu", "gpu", "gpu_w")}
         self.details: dict = {}
+        self.read_only: str | None = None      # why changes are off (laptop not tested)
         self.rows: dict[str, TuningRow] = {}
 
         self.tabs = QTabWidget()
@@ -224,8 +229,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.history_page, "History")
         self.tabs.currentChanged.connect(
             lambda i: self.tabs.widget(i) is self.history_page and self.reload_history())
-        self.statusBar().showMessage("Every change is checked against the firmware's limits, "
-                                     "read back, and logged.")
+        self.statusBar().showMessage(CHECKED)
         self._accent("balanced")
 
     def _accent(self, mode_name) -> None:
@@ -564,9 +568,9 @@ class MainWindow(QMainWindow):
         refresh = QPushButton("Refresh")
         refresh.clicked.connect(self.reload_history)
         head.addWidget(refresh)
-        restore = QPushButton("Restore all", objectName="primary")
-        restore.clicked.connect(self.request_restore)
-        head.addWidget(restore)
+        self.restore_btn = QPushButton("Restore all", objectName="primary")
+        self.restore_btn.clicked.connect(self.request_restore)
+        head.addWidget(self.restore_btn)
         lay.addLayout(head)
         lay.addWidget(QLabel(f"Every write attempt, including refused ones. File: "
                              f"{journal.JOURNAL}", objectName="muted", wordWrap=True))
@@ -635,10 +639,21 @@ class MainWindow(QMainWindow):
         self.chart_gpu.set_values(self.history["gpu"])
         self.chart_gpu_w.set_values(self.history["gpu_w"])
         conflicts = st.get("conflicts") or []
-        self.banner.setVisible(bool(conflicts))
+        was, self.read_only = self.read_only, st.get("read_only")
+        self.banner.setVisible(bool(conflicts or self.read_only))
+        self.pause_btn.setVisible(not self.read_only)      # neither would help
+        self.override_btn.setVisible(not self.read_only)
         self.paused_bar.setVisible(bool(st.get("vantage_paused")) and not conflicts)
         self._update_device(st)
-        if conflicts:
+        if was and not self.read_only:
+            self.set_busy(False)
+            self.update_details(self.details)
+        self._lock_if_read_only()
+        if self.read_only != was:               # the status bar shows on every tab
+            self.statusBar().showMessage(self.read_only or CHECKED)
+        if self.read_only:
+            self.banner_text.setText(self.read_only)
+        elif conflicts:
             self.banner_text.setText(f"⚠ {friendly_conflicts(conflicts)} is running and "
                                      "controls the same settings, so changes are refused. "
                                      "Pause it (you can resume it any time), or allow "
@@ -647,8 +662,26 @@ class MainWindow(QMainWindow):
             self.override_btn.setChecked(bool(st.get("allow_override")))
             self.override_btn.blockSignals(False)
 
+    def _lock_if_read_only(self) -> None:
+        """On a laptop LOQsmith was not tested on, everything that writes a Lenovo setting
+        is off (the service would refuse it anyway). The refresh rate stays: it is a
+        Windows setting. Called after anything that switches these controls on."""
+        if not self.read_only:
+            return
+        presets = [self.preset_box.itemAt(i).widget() for i in range(self.preset_box.count())]
+        for w in [*self.mode_buttons.values(), *presets, *self.rows.values(), self.apply_btn,
+                  self.revert_btn, self.fan_editor, *self.fan_preset_buttons.values(),
+                  self.fan_apply, *self.dev_battery.values(), *self.dev_backlight.values(),
+                  *self.dev_locks.values(), self.restore_btn]:
+            w.setEnabled(False)
+        self.fan_lock.hide()                    # "Verify format" writes too
+
     @Slot(dict)
     def update_details(self, d: dict) -> None:
+        self._show_details(d)
+        self._lock_if_read_only()
+
+    def _show_details(self, d: dict) -> None:
         self.details = d
         self._build_tuning_rows(d.get("tuning", []))
         self._build_presets(d.get("presets", {}))
@@ -687,6 +720,8 @@ class MainWindow(QMainWindow):
         else:
             self._update_pending()
             self._fan_edited(list(self.fan_editor.levels))
+            self.restore_btn.setEnabled(True)
+            self._lock_if_read_only()
 
     # ---- window behaviour -------------------------------------------------------------
 

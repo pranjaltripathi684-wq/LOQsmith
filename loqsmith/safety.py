@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pranjal Tripathi
-"""Snapshot of original values, conflict detection, and the pre-write gate."""
+"""Snapshot of original values, tested-laptop check, conflict detection, and the pre-write
+gate."""
 import ctypes
 import datetime
 import json
@@ -8,7 +9,7 @@ import json
 import pythoncom
 import win32com.client
 
-from . import journal
+from . import journal, machine
 from .wmi_client import com_init
 from .journal import STATE_DIR
 
@@ -39,8 +40,18 @@ def running_conflicts() -> list[str]:
     return found
 
 
+def require_tested(action: str, target: str, old=None, requested=None) -> None:
+    """Refuse (and log) a change on a laptop or BIOS LOQsmith was not tested on. There is
+    deliberately no way to force it (see machine.py)."""
+    reason = machine.read_only_reason()
+    if reason:
+        journal.record(action, target, old, requested, None, status="blocked", error=reason)
+        raise RuntimeError(reason)
+
+
 def gate(action: str, target: str, old, requested, force: bool) -> list[str]:
     """Call right before a write. Logs and raises if the write must not happen."""
+    require_tested(action, target, old, requested)
     conflicts = running_conflicts()
     if conflicts and not force:
         journal.record(action, target, old, requested, None, status="blocked",

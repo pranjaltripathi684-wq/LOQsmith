@@ -36,6 +36,7 @@ and what is not covered yet.
 |---|---|---|
 | Caller sends an arbitrary command (the Vantage CVE pattern) | Fixed allowlist of 21 operations; unknown operations are refused | `service/protocol.py` `OPS` |
 | Caller smuggles data in arguments | Every argument typed and range-checked before any firmware code runs; unknown or missing arguments refused; no paths, class or method names ever come from the client | `service/protocol.py` `validate` |
+| The firmware's setting numbers mean something else on this laptop (another model, or a BIOS update) | Every firmware write first checks the machine type and BIOS version, which Windows takes from the firmware and only administrators can change, against the combinations tested on real hardware. On any other, or if they cannot be read, the write is refused and logged, and `force` does not get around it. The watchdog then only watches | `machine.py`, `safety.gate`, `ops.Hardware._writing`, `tests/test_machine.py` |
 | Valid-looking value that is unsafe for this laptop | Values checked against the firmware's own min/max, allowed-value lists and steps; fan curves never below Lenovo's curve; multi-value changes all-or-nothing | `tuning.py`, `fans.py`, `ops.py` |
 | Malformed or huge messages | 64 KiB request limit; malformed JSON refused; protocol version checked | `service/protocol.py` |
 | Remote access | Pipe created with `PIPE_REJECT_REMOTE_CLIENTS`; DACL grants nothing to network logons | `service/pipe.py` |
@@ -56,6 +57,7 @@ and what is not covered yet.
 | "Who changed my mode?" | Mode, battery-mode and keyboard-light changes LOQsmith did not make (Fn+Q, Fn+Space, Vantage) are journalled as `observed` by the always-on watchdog | `ops.Hardware._note_mode`, `_note_battery`, `_note_keyboard` |
 | "Who changed my fans?" | Every write attempt (applied, refused or failed) journalled with the calling program's path, PID and user | `journal.attributed`, `service/pipe.describe_client` |
 | Custom mode overheats with no app open | Thermal watchdog runs inside the service, always | `service/__main__.py` |
+| One program ties up the service by connecting and staying silent, or by never reading its answer | Every wait on a client ends after 2 seconds; then it is disconnected and named in `service.log`. A client that is gone before the service looks no longer blocks the pipe (until 0.10.1 that stopped the service answering anyone until it was restarted) | `service/pipe.PipeServer`, `tests/test_pipe.py` |
 | One bad request crashes the service | All exceptions caught per request and returned as errors; the task restarts the service if it exits | `service/protocol.Dispatcher`, install script |
 
 ## Known limitations (honest list)
@@ -71,11 +73,12 @@ and what is not covered yet.
    services. The pipe allows all interactive users, as Vantage does. Changes stay within firmware limits and are journalled with the
    caller, but they are not blocked. A possible extension is an allowlist of client
    executables by path and hash.
-3. **A local program can tie up the service** by connecting and never sending (one pipe
-   instance, blocking reads). This is denial of service, not privilege gain. Fix:
-   overlapped I/O with timeouts.
+3. **A local program can still slow the service down.** One that connects again and again
+   can take up to a few seconds of every turn, so the app may wait or say the service is
+   busy. It cannot block it for good (fixed in 0.10.1), and it gains no rights. The
+   thermal watchdog runs on its own thread and is not affected.
 4. **`force` bypasses the conflict check** (Lenovo Vantage running). It never bypasses
-   firmware limits, and is journalled.
+   firmware limits or the tested-laptop check, and is journalled.
 5. **No code signing yet**, so Windows SmartScreen and Defender treat the scripts as
    unknown.
 6. **A failed permission check is a warning, not a stop.** If the service finds files a
@@ -137,6 +140,10 @@ post-install check's verdicts. `tests/test_service.py` checks the protocol (unkn
 missing arguments, oversized and malformed messages), full request flows through the
 dispatcher, caller attribution in the journal, error mapping, and the service
 watchdog. `tests/test_gui.py` runs every tray-app test a second time through the
-service protocol. The Windows pipe layer itself (`service/pipe.py`) is exercised on
+service protocol. `tests/test_machine.py` checks that on an untested laptop or
+BIOS every writing operation is refused and logged, forced or not, and that nothing reaches
+the simulated firmware. `tests/test_pipe.py` runs the pipe server on real Windows pipes with
+throwaway names: silent clients, clients that never read, clients that leave at once,
+several at a time, large and oversized messages. The service's own pipe is exercised on
 real hardware by `scripts/install_service.ps1`, which runs `service/check.py` with the
 service's own Python after installing: ping, a firmware read, and the permission verdict.
