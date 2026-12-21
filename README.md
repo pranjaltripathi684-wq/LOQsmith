@@ -4,7 +4,7 @@ Open-source, auditable hardware control for Lenovo LOQ laptops: a lightweight,
 transparent alternative to Lenovo Vantage and Legion Space, which Lenovo does not
 offer for LOQ Gen 9.
 
-**Status:** Windows prototype (v0.7). Developed and tested on a LOQ 15ARP9
+**Status:** Windows prototype (v0.10). Developed and tested on a LOQ 15ARP9
 (83JC, BIOS PQCN31WW, Ryzen 5 7235HS, RTX 3050 A Laptop GPU).
 
 ## Why another tool?
@@ -43,7 +43,8 @@ No ads, no account, no telemetry.
 | Lenovo Vantage: one-click pause and exact resume of its background services; power-mode changes made outside LOQsmith are logged | Working on hardware: both services paused (disabled and stopped, read back), after which mode and fan changes go through |
 | Automatic profiles: rules for "on battery", "plugged in" and "while this game runs" that change power mode, fans, battery mode, keyboard light and refresh rate, and put things back afterwards | Working on hardware: unplugging applied the battery rule about 4 s later and plugging in put every setting back, each change in History with the rule's name. Game rules tested in simulation |
 | Game library: games from Steam, Epic Games, GOG and Ubisoft Connect plus your own, with Play and one-click game profiles | Built and tested (simulated launchers); first run on hardware pending |
-| Performance overlay: CPU/GPU temperature, clocks, GPU power and load, power mode; click-through, optional auto-show while a game runs | Built and tested (simulated); first run on hardware pending. FPS counter is next |
+| Performance overlay: CPU/GPU temperature, clocks, GPU power and load, power mode; click-through, optional auto-show while a game runs | Working on hardware. Auto-show while a game runs: tested in simulation |
+| FPS counter in the overlay: frame rate, 1% low and a frame-time graph, measured by Intel's PresentMon without touching the game | Working on hardware: the service starts PresentMon when asked, returns live frame rates for a desktop program, and stops it about 10 s after the last request. Accuracy in a game, and Vulkan and OpenGL games, not checked yet |
 | Service runs its own protected copy of Python and checks its own folder permissions at startup | Working on hardware: runs from `C:\Program Files\LOQsmith\runtime`, and its own check reports only administrators can change it |
 
 The full firmware capability map for this model is in [docs/](docs/LOQ-15ARP9-83JC-PQCN31WW.md).
@@ -144,13 +145,29 @@ The window's **Games** tab is the game library:
   while the game runs and puts everything back when it closes (see Automatic profiles).
 - **Hide** removes a game from the list (Show hidden brings it back); Rescan looks again.
 
-The **performance overlay** is a small box in the top-left corner with CPU and GPU
-temperatures, clocks, GPU power and load, and the power mode, updated every second. It
+The **performance overlay** is a small box in the top-left corner with the frame rate,
+CPU and GPU temperatures, clocks, GPU power and load, and the power mode, updated every second. It
 never takes focus and every click goes through it to the game. Switch it on from the tray
 menu (Performance overlay), or tick "Show the performance overlay while a game from this
 library runs" in the Games tab. It shows over games in borderless or windowed mode, which
 is how most games run on Windows 11; nothing that does not hook into a game can draw over
-exclusive fullscreen. An FPS counter is the next step.
+exclusive fullscreen.
+
+The **FPS counter** shows, for the program in front:
+
+- **FPS**: the average over the last second of frames.
+- **1% low**: the frame rate of the slowest 1% of frames over about 20 seconds. Far below
+  the FPS means stutter.
+- **A graph of frame times** for about the last 10 seconds. Higher is slower, and the dashed
+  line is 60 FPS, so a stutter shows up as a spike.
+
+It works by listening to Windows' own record of every frame, through Intel's
+[PresentMon](https://github.com/GameTechDev/PresentMon), and never touches the game. Windows
+allows that only for administrators, so the service runs PresentMon, only while the overlay
+(or `loqsmith fps`) asks, and stops it 10 seconds later. The installer downloads it once;
+without internet, download `PresentMon-2.6.1-x64.exe` from its release page yourself and add
+`-PresentMon <path to the file>` to the install command. If the overlay says "off", run
+`loqsmith fps` for the full reason. Without the service there is no FPS counter.
 
 ## Automatic profiles
 
@@ -193,6 +210,7 @@ python probe.py --getters          # full firmware capability dump to JSON
 .\loqsmith status
 .\loqsmith features                # firmware tunables per mode
 .\loqsmith sensors --watch 1       # live temps, clocks, GPU power
+.\loqsmith fps --watch 1           # frame rate of the program in front (--app game.exe)
 .\loqsmith watch                   # shows each mode change as you press Fn+Q
 .\loqsmith tune list               # tunable settings and allowed values
 .\loqsmith journal                 # every write attempt, including refused ones
@@ -260,6 +278,14 @@ LOQsmith changes firmware settings. It only writes values the firmware itself re
 as allowed, but use it at your own risk. GPU overclocking and Extreme mode are not
 exposed. Fan curves can only be made more aggressive than Lenovo's own Custom curve. If anything misbehaves, run `.\loqsmith restore`, or pick a mode
 with Fn+Q.
+
+## Third-party software
+
+The FPS counter uses [PresentMon](https://github.com/GameTechDev/PresentMon) 2.6.1,
+copyright Intel Corporation, under the
+[MIT licence](https://github.com/GameTechDev/PresentMon/blob/main/LICENSE.txt). It is not
+part of this repository: the installer downloads the signed release from GitHub and keeps it
+only if its SHA-256 matches the one in `loqsmith/framerate.py`.
 
 ## License
 

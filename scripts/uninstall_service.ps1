@@ -43,6 +43,14 @@ Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" 
     Where-Object { $_.CommandLine -like "*run_service.py*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 2
+# PresentMon (FPS counter) ends with the service; make sure. Only ours, matched by its full
+# path, and then the event-tracing session it leaves behind.
+Get-CimInstance Win32_Process -Filter "Name='PresentMon.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.ExecutablePath -eq (Join-Path $env:ProgramFiles "LOQsmith\tools\PresentMon.exe") } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+$ErrorActionPreference = "Continue"    # logman says so on stderr when there is no session
+& "$env:SystemRoot\System32\logman.exe" stop LOQsmith_FPS -ets 2>&1 | Out-Null
+$ErrorActionPreference = "Stop"
 # If LOQsmith paused Lenovo Vantage, give its services back their original settings.
 # Only these two names are ever touched, whatever the record says.
 $record = Join-Path $env:ProgramData "LOQsmith\vantage_paused.json"

@@ -13,6 +13,8 @@ always need an admin terminal: `features` and `fan show --raw`.
 Read-only:
   loqsmith status
   loqsmith sensors --watch 1         live temps, clocks, GPU power
+  loqsmith fps --watch 1             frame rate of the program in front (--app game.exe:
+                                     of that program, whatever is in front)
   loqsmith watch                     press Fn+Q, see each mode's number
   loqsmith tune list                 tunable settings, current values, allowed values
   loqsmith journal                   every write attempt so far
@@ -183,6 +185,48 @@ def cmd_sensors(s: Session, args):
             if not args.watch or (args.count and n >= args.count):
                 break
             time.sleep(args.watch)
+    except KeyboardInterrupt:
+        pass
+
+
+FPS_FIRST_WAIT_S = 6.0     # PresentMon needs a moment to start and to see frames
+FPS_KEEP_ASKING_S = 5.0    # the service stops measuring 10 s after the last request
+
+
+def _fps_line(r: dict) -> str:
+    if r["status"] == "off":
+        return f"FPS off: {r.get('detail') or r.get('reason')}"
+    if r["status"] != "ok":
+        return f"no frame rate: {r.get('detail')}"
+    low = f"   1% low {r['low1']:.0f}" if r.get("low1") else ""
+    return f"{r['exe']}  {r['fps']:.0f} FPS{low}   ({r['runtime']})"
+
+
+def cmd_fps(s: Session, args):
+    from loqsmith.service.client import read_fps
+    if args.app:
+        def front():
+            return 0, args.app                   # by name only
+    else:
+        front = sysinfo.foreground
+    n = 0
+    try:
+        end = time.monotonic() + FPS_FIRST_WAIT_S
+        r = read_fps(s.hw, front)
+        while r["status"] == "waiting" and time.monotonic() < end:
+            time.sleep(0.5)
+            r = read_fps(s.hw, front)
+        while True:
+            n += 1
+            print((f"{time.strftime('%H:%M:%S')}  " if args.watch else "") + _fps_line(r),
+                  flush=True)
+            if not args.watch or (args.count and n >= args.count):
+                break
+            left = args.watch
+            while left > 0:
+                time.sleep(min(left, FPS_KEEP_ASKING_S))
+                left -= FPS_KEEP_ASKING_S
+                r = read_fps(s.hw, front)
     except KeyboardInterrupt:
         pass
 
@@ -488,6 +532,11 @@ def build_parser() -> argparse.ArgumentParser:
     sn.add_argument("--no-gpu", action="store_true",
                     help="skip nvidia-smi (lets the dGPU sleep)")
     sn.add_argument("--count", type=int, default=0, help="stop after N readings (with --watch)")
+    fr = sub.add_parser("fps")
+    fr.add_argument("--watch", type=float, default=0, help="refresh every N seconds")
+    fr.add_argument("--app", help="a program's file name, e.g. game.exe, instead of the "
+                                  "program in front")
+    fr.add_argument("--count", type=int, default=0, help="stop after N readings (with --watch)")
     w = sub.add_parser("watch")
     w.add_argument("--seconds", type=int, default=120)
     w.add_argument("--poll", type=float, default=0.5, help=argparse.SUPPRESS)
@@ -542,7 +591,8 @@ HANDLERS = {"status": cmd_status, "features": cmd_features, "sensors": cmd_senso
             "watch": cmd_watch, "journal": cmd_journal, "mode": cmd_mode, "tune": cmd_tune,
             "restore": cmd_restore, "guard": cmd_guard, "fan": cmd_fan,
             "vantage": cmd_vantage, "battery": cmd_battery, "lock": cmd_lock,
-            "backlight": cmd_backlight, "display": cmd_display, "rules": cmd_rules}
+            "backlight": cmd_backlight, "display": cmd_display, "rules": cmd_rules,
+            "fps": cmd_fps}
 
 
 def main(argv=None, session: Session | None = None):

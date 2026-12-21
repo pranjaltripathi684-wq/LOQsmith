@@ -40,7 +40,7 @@ def _watchdog_loop(hw, log) -> None:
         time.sleep(WATCHDOG_INTERVAL_S)
 
 
-def build(log, hardware_factory=None, runtime=None):
+def build(log, hardware_factory=None, runtime=None, frames=None):
     """Wire the service: Hardware on one dedicated firmware thread, plus the dispatcher.
     All firmware (COM/WMI) access happens on that thread; the pipe thread and the
     watchdog thread only hand work to it. See comthread.py for why."""
@@ -49,7 +49,7 @@ def build(log, hardware_factory=None, runtime=None):
     from ..ops import Hardware
     from .protocol import Dispatcher
     hw = ThreadConfined((hardware_factory or Hardware)())
-    return hw, Dispatcher(hw, __version__, log=log.warning, runtime=runtime)
+    return hw, Dispatcher(hw, __version__, log=log.warning, runtime=runtime, frames=frames)
 
 
 def _report_runtime(log, runtime: dict) -> None:
@@ -73,7 +73,7 @@ def main() -> int:
     if sys.platform != "win32":
         print("The LOQsmith service runs on Windows only.", file=sys.stderr)
         return 1
-    from .. import __version__, integrity, safety
+    from .. import __version__, framerate, integrity, safety
     from .pipe import PipeServer
 
     if not safety.is_admin():
@@ -83,9 +83,13 @@ def main() -> int:
     # there is no thermal watchdog either. The installer shows the result in colour.
     state_files = [STATE_DIR / f for f in ("snapshot.json", "fan_format.json", "journal.jsonl",
                                            "vantage_paused.json")]
-    runtime = integrity.check_runtime(extra=[STATE_DIR, *[f for f in state_files if f.exists()]])
+    tools = [framerate.EXE.parent, framerate.EXE]
+    runtime = integrity.check_runtime(
+        extra=[STATE_DIR, *[f for f in state_files + tools if f.exists()]])
     _report_runtime(log, runtime)
-    hw, dispatcher = build(log, runtime=runtime)
+    frames = framerate.FpsMonitor(log=log.info)
+    frames.clean_leftovers()
+    hw, dispatcher = build(log, runtime=runtime, frames=frames)
     threading.Thread(target=_watchdog_loop, args=(hw, log), daemon=True,
                      name="watchdog").start()
     log.info("LOQsmith service %s starting (state: %s)", __version__, STATE_DIR)

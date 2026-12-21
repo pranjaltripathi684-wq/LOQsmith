@@ -3,12 +3,15 @@
 """Post-install check, run by scripts/install_service.ps1 with the service's own Python.
 
 It answers three questions, in order: does the service answer, can it read the firmware,
-and can only administrators change the code and Python it runs?
+and can only administrators change the code and Python it runs? It also says whether the
+FPS counter is ready.
 
-Exit codes: 0 all good, 1 no answer, 2 firmware read failed, 3 running but not protected.
+Exit codes: 0 all good, 1 no answer, 2 firmware read failed, 3 running, with a warning (not
+protected, or no FPS counter).
 """
 
 NO_ANSWER, FIRMWARE_FAILED, NOT_PROTECTED = 1, 2, 3
+WARNING = NOT_PROTECTED
 
 
 def run_check(client, out=print) -> int:
@@ -27,9 +30,14 @@ def run_check(client, out=print) -> int:
         return FIRMWARE_FAILED
     sensors = st.get("sensors") or {}
     out(f"Firmware OK: mode {st.get('mode_name')}, CPU {sensors.get('cpu_temp_c')} C")
+    fps = info.get("fps") or {}
+    if fps.get("ready") is False:
+        out(f"WARNING: no FPS counter. {fps.get('detail')} Everything else works.")
+    elif fps:
+        out(f"FPS counter: {fps.get('detail')}")
     if rt.get("protected") is True:
         out("Protected: only administrators can change the service's code or its Python")
-        return 0
+        return WARNING if fps.get("ready") is False else 0
     if rt.get("protected") is False:
         out("WARNING: these can be changed by normal users, who could then run code as SYSTEM:")
         for path, who in (rt.get("weak") or {}).items():

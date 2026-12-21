@@ -14,6 +14,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 from .. import journal
 from ..display import Display
 from ..ops import Hardware
+from ..service.client import read_fps
 from ..wmi_client import WmiError
 from .. import automation, library, sysinfo
 from .panel import friendly_conflicts
@@ -77,7 +78,7 @@ class Backend(QObject):
 
     def __init__(self, hardware=None, wmi_factory=None, bios_factory=None, display=None,
                  store: "automation.Store | None" = None, facts=None,
-                 games: "library.Library | None" = None):
+                 games: "library.Library | None" = None, foreground=None):
         super().__init__()
         if hardware is None:
             kw = {}
@@ -92,6 +93,8 @@ class Backend(QObject):
         self.via_service = bool(getattr(hardware, "uses_service", False))
         self.allow_override = False   # write even while Vantage/Legion services run
         self.gpu_details = False      # poll nvidia-smi (keeps the dGPU awake)
+        self.fps_wanted = False       # overlay showing: ask for the frame rate too
+        self.foreground = foreground or sysinfo.foreground
         self.details_wanted = False   # full window open: reload details after writes
         self._seen_alert = _UNSET
         # automatic profiles (rules): checked every 2 s by automation_tick
@@ -188,6 +191,8 @@ class Backend(QObject):
                 st["display"] = self.display.status(self._panel_ids)
             except Exception:  # noqa: BLE001 - e.g. no display API (not Windows)
                 st["display"] = None
+            if self.fps_wanted:
+                st["fps"] = read_fps(self.hw, self.foreground)
             self.state.emit(st)
         except Exception as e:  # noqa: BLE001 - never let polling kill the worker
             self.result.emit("error", f"Could not read the hardware: {e}")
@@ -440,6 +445,11 @@ class Backend(QObject):
     @Slot(bool)
     def set_gpu_details(self, on: bool) -> None:
         self.gpu_details = on
+
+    @Slot(bool)
+    def set_fps_wanted(self, on: bool) -> None:
+        """While on, the service runs PresentMon; it stops 10 s after the last request."""
+        self.fps_wanted = on
 
     # ---- full window -----------------------------------------------------------------
 
