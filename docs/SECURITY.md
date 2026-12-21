@@ -34,7 +34,7 @@ and what is not covered yet.
 
 | Threat | Defence | Where |
 |---|---|---|
-| Caller sends an arbitrary command (the Vantage CVE pattern) | Fixed allowlist of 12 operations; unknown operations are refused | `service/protocol.py` `OPS` |
+| Caller sends an arbitrary command (the Vantage CVE pattern) | Fixed allowlist of 20 operations; unknown operations are refused | `service/protocol.py` `OPS` |
 | Caller smuggles data in arguments | Every argument typed and range-checked before any firmware code runs; unknown or missing arguments refused; no paths, class or method names ever come from the client | `service/protocol.py` `validate` |
 | Valid-looking value that is unsafe for this laptop | Values checked against the firmware's own min/max, allowed-value lists and steps; fan curves never below Lenovo's curve; multi-value changes all-or-nothing | `tuning.py`, `fans.py`, `ops.py` |
 | Malformed or huge messages | 64 KiB request limit; malformed JSON refused; protocol version checked | `service/protocol.py` |
@@ -46,7 +46,13 @@ and what is not covered yet.
 | The protection silently stops holding (manual start from a per-user Python, changed permissions, a folder on the import path that users can write) | At every start the service checks the owner and ACL of its code folder, interpreter, Python DLL, pywin32's DLL folder, **every folder on its import path** and its state folder; anything a non-admin could change is named in `service.log` and in `ping`, and the installer prints it in colour | `loqsmith/integrity.py`, `service/check.py` |
 | Journal or saved originals tampered with (e.g. a planted "fan format verified" file, or fake originals for restore to write back) | State in `C:\ProgramData\LOQsmith` with inheritance removed: SYSTEM/Administrators full control, Users read-only, owned by Administrators. Restore also re-validates saved fan tables | `scripts/install_service.ps1`, `fans.restore_table` |
 | Pausing Lenovo Vantage is abused to stop other services | The pause and resume operations take no arguments: they act only on the two service names fixed in `vantage.py`, and resume ignores any other name in the saved record. Resume only sets automatic, manual or disabled start types. The original settings are saved (admin-only folder) before anything changes; the uninstaller puts them back | `vantage.py`, `service/protocol.py`, `scripts/uninstall_service.ps1` |
-| "Who changed my mode?" | Mode changes LOQsmith did not make (Fn+Q, Vantage) are journalled as `observed` by the always-on watchdog | `ops.Hardware._note_mode` |
+| A request to Lenovo's Energy Management driver does something unintended | Only the exact requests in `energy.allowed()` are ever sent: battery reads and the four documented charge-mode commands, Fn lock read/on/off, and keyboard-light reads and level writes built from the light's own capability value. Anything else is refused before it reaches the driver, and every write is read back | `energy.py`, `tests/test_devices.py` |
+| A lighting request changes something other than the keyboard light | The lighting interface is only used for lighting ID 0, only where Lenovo lists it with exactly one more level than the driver's top level (the same light), and only with state type 0 and a level already checked against the driver's range. Class, method and ID are fixed in the code; nothing about them comes from the caller. The driver reads the result back, and the driver alone is used if the interface does not change the light | `devices.lighting_ok`, `devices._put_keyboard` |
+| A rule (automatic profile) is used to do something the buttons cannot | Rules live in the user's own folder and are treated as untrusted input: every field is checked against fixed choices and ranges, program names must look like `name.exe`, unknown fields are refused, and a rule that fails is left out rather than half used. A rule can only ask for the same service operations the app's buttons use, through the same checks, so editing the file gains nothing a user program could not already do | `automation.validate_rule`, `automation.load_rules` |
+| The label sent with an automatic change is abused | The optional `why` text (e.g. "Rule: On battery") is at most 120 printable characters, is only stored and shown, never interpreted, and sits next to the caller identity the service determines itself | `service/protocol.why_of`, `journal.because` |
+| A game entry starts something it should not | The library only reads the launchers' own files and registry entries, as the user, and never changes them. Play hands Windows only a checked target: a Steam, Ubisoft or GOG link with a numeric ID, an Epic link made of plain IDs, or a program file that exists (from GOG's registry or picked by you). Anything else, such as extra arguments, other URL schemes or a missing file, is refused. The library file in the user's folder is re-checked when read | `library.launch_target`, `library._clean_game` |
+| A caller sets a value this laptop does not support | Each everyday control is checked against what the firmware reports (supported? which light levels?) before writing; the protocol also checks types and ranges | `devices.check`, `service/protocol.py` |
+| "Who changed my mode?" | Mode, battery-mode and keyboard-light changes LOQsmith did not make (Fn+Q, Fn+Space, Vantage) are journalled as `observed` by the always-on watchdog | `ops.Hardware._note_mode`, `_note_battery`, `_note_keyboard` |
 | "Who changed my fans?" | Every write attempt (applied, refused or failed) journalled with the calling program's path, PID and user | `journal.attributed`, `service/pipe.describe_client` |
 | Custom mode overheats with no app open | Thermal watchdog runs inside the service, always | `service/__main__.py` |
 | One bad request crashes the service | All exceptions caught per request and returned as errors; the task restarts the service if it exits | `service/protocol.Dispatcher`, install script |
@@ -74,14 +80,40 @@ and what is not covered yet.
 6. **A failed permission check is a warning, not a stop.** If the service finds files a
    normal user could change, it logs and reports it but keeps running, because stopping
    would also stop the thermal watchdog. The installer shows the warning in yellow.
-7. **The command-line tool still writes the shared state directly** (from an admin
-   terminal) instead of asking the service. Depending on Windows' default-owner policy,
-   files it creates there can end up owned by your account, which could then unlock
-   them. The service flags such files at startup, and running the installer again gives
-   them back to Administrators. Routing the CLI through the service removes this.
+7. **Without the service, the command-line tool writes the shared state directly.** Since
+   0.7.1 the CLI goes through the service whenever it runs, like the app, so this only
+   happens when someone uses it from an admin terminal with the service stopped or
+   removed. Depending on Windows' default-owner policy, files it creates there can then
+   end up owned by your account, which could unlock them. The service flags such files at
+   startup, and running the installer again gives them back to Administrators.
+8. **The installers relaunch themselves for admin rights.** Started from a normal
+   PowerShell, `install_service.ps1` and `uninstall_service.ps1` ask Windows (the usual
+   UAC prompt) to run the same file again as administrator, with `-ExecutionPolicy
+   Bypass` for that one process. They run whatever is in your LOQsmith folder, exactly
+   as before when you opened an admin PowerShell yourself; the prompt does not make the
+   folder's contents any more trusted, so keep it a folder only you write to.
 
 ## Testing
 
+`tests/test_devices.py` checks the driver allowlist (write codes refused, keyboard writes
+only with a valid capability), every everyday control against simulated firmware
+(read-back, mismatch, noop, conflicts, restore, tampered saved values) and the refresh
+rate logic. It also models the Fn+Space problem: firmware that keeps the lighting level
+itself, so a driver-only write leaves Fn+Space behind, and checks that LOQsmith's writes
+keep every level in step, fall back to the driver when needed, repair a level left behind
+by 0.7 and log Fn+Space changes as `observed`. `tests/test_cli.py` checks that the
+command-line tool goes through the service, says when it needs admin and when it does
+not, and that its firmware diagnostics refuse to run without admin.
+`tests/test_automation.py` checks the rules engine (two-check triggers, per-setting
+priority, never undoing a change you made yourself, putting settings back when a rule
+ends, state kept across restarts, retry once Vantage is paused), rule and state-file
+checks, and the reason shown in History, through the service and directly.
+`tests/test_library.py` checks the launcher scanners against a simulated PC (two Steam
+libraries, tools and half-installed games skipped, both Steam cover layouts, Epic, GOG and
+Ubisoft), program-name guesses, the launch checks (links with extra parts, other schemes
+and missing programs refused) and a tampered library file. `tests/test_games.py` checks
+the Games tab, one-click profiles that run while the game does, and the overlay.
+`tests/test_probe_daily.py` checks that the Phase 2 probe can only read.
 `tests/test_vantage.py` checks pausing and resuming Vantage against a simulated service
 manager (disable before stop, originals saved first, exact restore, a tampered record
 cannot reach other services, requests cannot name a service) and the journalling of

@@ -1,9 +1,37 @@
-# uninstall_service.ps1 - remove the LOQsmith service (admin PowerShell).
+# uninstall_service.ps1 - remove the LOQsmith service (Windows asks for admin rights).
 #   powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_service.ps1 [-RemoveData]
 # Removes the service, its code and its copy of Python from Program Files.
 # Keeps C:\ProgramData\LOQsmith (journal, snapshot) unless -RemoveData is given.
-param([switch]$RemoveData)
+param([switch]$RemoveData, [switch]$Elevated)
 $ErrorActionPreference = "Stop"
+
+# In the admin window started below, keep the window open after an error so it can be read.
+trap {
+    Write-Host "`nERROR: $($_.Exception.Message)" -ForegroundColor Red
+    if ($Elevated) { Read-Host "`nPress Enter to close this window" | Out-Null }
+    exit 10
+}
+
+# Started from a normal PowerShell: ask Windows for admin rights (its usual Yes/No prompt)
+# and run this script again in a new admin window. This window waits for the result.
+$id = [Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    if ($Elevated) { throw "Windows did not give this window administrator rights." }
+    Write-Host "Removing the LOQsmith service needs administrator rights. Windows will ask you now;"
+    Write-Host "it then runs in a new window."
+    $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"", "-Elevated")
+    if ($RemoveData) { $argList += "-RemoveData" }
+    try {
+        $proc = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $argList `
+            -Verb RunAs -Wait -PassThru
+    } catch {
+        Write-Host "Nothing changed: Windows did not get administrator approval." -ForegroundColor Yellow
+        exit 1
+    }
+    if ($proc.ExitCode -eq 0) { Write-Host "Done: the LOQsmith service is removed." -ForegroundColor Green }
+    else { Write-Host "Not finished; the other window showed why." -ForegroundColor Yellow }
+    exit $proc.ExitCode
+}
 $task = "LOQsmith Service"
 if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
     Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
@@ -47,3 +75,5 @@ if ($RemoveData) {
     if (Test-Path $state) { Remove-Item -Recurse -Force $state; Write-Host "Removed $state" }
 }
 Write-Host "Done. LOQsmith can still run directly as administrator."
+if ($Elevated) { Read-Host "`nPress Enter to close this window" | Out-Null }
+exit 0

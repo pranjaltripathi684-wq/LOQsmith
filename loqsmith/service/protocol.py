@@ -3,7 +3,7 @@
 """Request protocol between the LOQsmith app (normal user) and the service (SYSTEM).
 
 One JSON object per message:
-  request   {"v": 1, "op": "<name>", "args": {...}}
+  request   {"v": 1, "op": "<name>", "args": {...}, "why": "<optional label>"}
   response  {"ok": true, "result": ...}
             {"ok": false, "error": {"kind": "<kind>", "message": "..."}}
 
@@ -18,7 +18,7 @@ Design rules, chosen against the failures seen in Lenovo Vantage's 2025 CVEs
 """
 import json
 
-from .. import fans, power, tuning
+from .. import energy, fans, power, tuning
 from ..wmi_client import WmiError
 
 VERSION = 1
@@ -93,6 +93,16 @@ OPS = {
                                     "force": (_bool, False)}, True),
     "fan_verify":    ("fan_verify", {"force": (_bool, False)}, True),
     "restore":       ("restore", {"force": (_bool, False), "factory": (_bool, False)}, True),
+    # everyday controls (devices.py); values are checked again against what this
+    # laptop supports before anything is written
+    "set_battery_mode": ("set_battery_mode", {"mode": (_choice(set(energy.BATTERY_MODES)), REQUIRED),
+                                              "force": (_bool, False)}, True),
+    "set_fn_lock":      ("set_fn_lock", {"on": (_bool, REQUIRED), "force": (_bool, False)}, True),
+    "set_win_key_lock": ("set_win_key_lock", {"on": (_bool, REQUIRED), "force": (_bool, False)}, True),
+    "set_touchpad_lock": ("set_touchpad_lock", {"on": (_bool, REQUIRED),
+                                                "force": (_bool, False)}, True),
+    "set_keyboard_backlight": ("set_keyboard_backlight", {"level": (_int_range(0, 15), REQUIRED),
+                                                          "force": (_bool, False)}, True),
     # Lenovo Vantage's two background services, by fixed name (see vantage.py); no
     # arguments, so a caller can never name any other service
     "vantage_status": ("vantage_status", {}, False),
@@ -125,6 +135,21 @@ def validate(request) -> tuple[str, dict]:
         else:
             clean[name] = default
     return op, clean
+
+
+MAX_WHY = 120
+
+
+def why_of(request) -> str | None:
+    """Optional label for History (e.g. "Rule: On battery"). Only ever stored and shown
+    as text next to the caller the service identified itself; never interpreted."""
+    why = request.get("why")
+    if why is None:
+        return None
+    if (not isinstance(why, str) or not why.strip() or len(why) > MAX_WHY
+            or not why.isprintable()):
+        raise ProtocolError("invalid", f"why must be 1-{MAX_WHY} printable characters")
+    return why.strip()
 
 
 def encode(obj) -> bytes:
@@ -171,14 +196,16 @@ class Dispatcher:
         from .. import journal
         op = None
         try:
-            op, args = validate(decode(raw))
+            request = decode(raw)
+            op, args = validate(request)
+            why = why_of(request)
             method, _, writes = OPS[op]
             if op == "ping":
                 result = {"service": "LOQsmith", "version": self.version, "protocol": VERSION}
                 if self.runtime is not None:
                     result["runtime"] = self.runtime
             else:
-                with journal.attributed(caller):
+                with journal.attributed(caller), journal.because(why):
                     result = getattr(self.hw, method)(**args)
             return encode({"ok": True, "result": result})
         except ProtocolError as e:

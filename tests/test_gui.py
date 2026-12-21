@@ -46,6 +46,7 @@ class TestTrayApp(tf.FanBase):
 
     def tearDown(self):
         self.tray.timer.stop()
+        self.tray.rules_timer.stop()
         self.tray.thread.quit()
         self.tray.thread.wait(2000)
         self.panel.close()
@@ -213,7 +214,7 @@ class TestMainWindow(TestTrayApp):
     def test_history_tab_lists_attempts_including_refused(self):
         self.tray._set_features.emit({"gpu_tgp": 62})
         wait_for(self.app, lambda: "62" in self.win.statusBar().currentMessage())
-        self.win.tabs.setCurrentIndex(3)
+        self.win.tabs.setCurrentWidget(self.win.history_page)
         self.win.filter.setCurrentText("blocked")
         self.assertGreaterEqual(self.win.table.rowCount(), 1)
         self.assertEqual(self.win.table.item(0, 1).text(), "blocked")

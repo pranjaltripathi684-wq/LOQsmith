@@ -9,6 +9,7 @@ read from a real LOQ 15ARP9 (tests/fixtures/loq15arp9_pqcn31ww.json).
     python -m unittest discover -s tests -v
 """
 import json
+import os
 import sys
 import tempfile
 import types
@@ -88,6 +89,8 @@ class Base(unittest.TestCase):
         journal.STATE_DIR = safety.STATE_DIR = state
         journal.JOURNAL = state / "journal.jsonl"
         safety.SNAPSHOT = state / "snapshot.json"
+        # automatic-profile rules and state go to this test's folder, never the real one
+        os.environ["LOQSMITH_USER_DIR"] = str(state / "user")
         self.conflicts = []
         safety.running_conflicts = lambda: list(self.conflicts)
         self.wmi = FakeWmi()
