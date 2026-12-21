@@ -4,7 +4,7 @@ Open-source, auditable hardware control for Lenovo LOQ laptops: a lightweight,
 transparent alternative to Lenovo Vantage and Legion Space, which Lenovo does not
 offer for LOQ Gen 9.
 
-**Status:** Windows prototype (v0.6). Developed and tested on a LOQ 15ARP9
+**Status:** Windows prototype (v0.7). Developed and tested on a LOQ 15ARP9
 (83JC, BIOS PQCN31WW, Ryzen 5 7235HS, RTX 3050 A Laptop GPU).
 
 ## Why another tool?
@@ -34,12 +34,16 @@ No ads, no account, no telemetry.
 | Live sensors (CPU/GPU temperature, GPU power and clocks) | Working |
 | Change journal + restore | Working, verified on hardware |
 | Fan curves (firmware `Fan_Set_Table`) | Working, verified on hardware (both fans): presets `cool`, `max` and custom 10-point curves, never slower than Lenovo's own curve |
-| Battery conservation / rapid charge | Planned |
-| Keyboard backlight, Win key / touchpad lock | Planned |
+| Battery: conservation (stops at about 80%), normal, rapid charge; health and cycle count | Working on hardware: every mode change read back correctly |
+| Keyboard backlight (off / low / high), Fn lock, Win-key lock, touchpad lock | Keyboard light and Fn lock working on hardware. The light is set through Lenovo's lighting interface (as Lenovo's own software does) and checked through the Energy driver, so Fn+Space continues from the new level: verified on hardware. Win-key and touchpad lock pending |
+| Built-in screen refresh rate (60 / 75 / 100 / 120 / 144 Hz) | Working on hardware, with a Lenovo-style popup for each change |
 | Tray app (tray icon + quick panel) | Working on hardware: mode switching, fan presets, live sensors, restore. Full window next |
 | Full window (Dashboard, Tuning, Fans, History) | Built and tested offscreen; first run on hardware pending |
 | Privileged service: app runs without admin, writes attributed to the calling program | Working on hardware: runs as SYSTEM, reads the firmware, the app connects without admin, and History names the program behind each change |
 | Lenovo Vantage: one-click pause and exact resume of its background services; power-mode changes made outside LOQsmith are logged | Working on hardware: both services paused (disabled and stopped, read back), after which mode and fan changes go through |
+| Automatic profiles: rules for "on battery", "plugged in" and "while this game runs" that change power mode, fans, battery mode, keyboard light and refresh rate, and put things back afterwards | Working on hardware: unplugging applied the battery rule about 4 s later and plugging in put every setting back, each change in History with the rule's name. Game rules tested in simulation |
+| Game library: games from Steam, Epic Games, GOG and Ubisoft Connect plus your own, with Play and one-click game profiles | Built and tested (simulated launchers); first run on hardware pending |
+| Performance overlay: CPU/GPU temperature, clocks, GPU power and load, power mode; click-through, optional auto-show while a game runs | Built and tested (simulated); first run on hardware pending. FPS counter is next |
 | Service runs its own protected copy of Python and checks its own folder permissions at startup | Working on hardware: runs from `C:\Program Files\LOQsmith\runtime`, and its own check reports only administrators can change it |
 
 The full firmware capability map for this model is in [docs/](docs/LOQ-15ARP9-83JC-PQCN31WW.md).
@@ -66,12 +70,18 @@ its Python and its data folder, and reports any weakness in its log; the install
 the result. Details, and the known limitations, are in [docs/SECURITY.md](docs/SECURITY.md).
 
 ```powershell
-# one-time, from an ADMIN PowerShell in the LOQsmith folder
+# one-time, from a normal PowerShell in the LOQsmith folder: Windows shows its admin
+# prompt, the install runs in a new window and this one reports the result
 # (re-run after changing the code, or after updating Python or pywin32)
 powershell -ExecutionPolicy Bypass -File .\scripts\install_service.ps1
 # then, as your normal user (also starts at login):
 .\loqsmith-tray
 ```
+
+With the service installed, nothing in daily use needs admin: not the tray app, not the
+window and not the `loqsmith` command-line tool. Admin is only asked for when you
+install or remove the service, and by two firmware diagnostics (`loqsmith features`,
+`loqsmith fan show --raw`) that read the firmware directly.
 
 Without the service, the tray app still works if started as administrator.
 
@@ -93,7 +103,19 @@ pip install -r requirements.txt     # adds PySide6
   (also in the right-click menu). Nothing is uninstalled; each service gets back exactly
   the start type it had, and every step is in History. "Allow changes anyway" is still
   there if you prefer to keep Vantage running.
-- Mode changes made outside LOQsmith (Fn+Q, Vantage) show up in History as "observed".
+- Mode changes made outside LOQsmith (Fn+Q, Vantage) show up in History as "observed",
+  and so do battery-mode and keyboard-light changes (Fn+Space). A keyboard-light entry
+  also records what Lenovo's lighting interface reports, so you can see that both agree.
+- The panel also switches the **battery** mode (Normal / Conserve / Rapid, with charge
+  and battery health) and the **screen** between its lowest and highest refresh rate.
+- The full window's **Device** tab has every everyday control: battery mode, keyboard
+  light, Fn lock, Win-key lock, touchpad lock and every refresh rate the screen offers.
+  Battery, keyboard and touchpad changes are read back, logged and undone by Restore
+  all; the refresh rate is an ordinary Windows setting that the app changes as you.
+- Each change made from the panel or window shows a Lenovo-style popup near the bottom of
+  the screen (for example "Refresh rate: 60 Hz"). It fades by itself, never takes focus
+  and lets clicks through, so it cannot get in the way of a game. Changes that were
+  refused or already set show no popup.
 - The Custom-mode thermal watchdog runs inside the service, so it keeps working with
   the app closed. Without the service, it runs inside the app.
 - **Open LOQsmith** (panel button or right-click menu) opens the full window:
@@ -108,10 +130,62 @@ pip install -r requirements.txt     # adds PySide6
 - With the service installed, the app runs without admin rights. Without it, the app
   offers to install the service or to restart itself as administrator (one UAC prompt).
 
+## Games and the performance overlay
+
+The window's **Games** tab is the game library:
+
+- It finds installed games in **Steam** (every library folder, with the cover art Steam
+  already keeps on your disk), **Epic Games**, **GOG** and **Ubisoft Connect**, and you can
+  add any other game with **Add game…**. Nothing is downloaded and no account is needed:
+  it only reads the launchers' own files, as you.
+- **Play** starts the game through its launcher, like a desktop shortcut.
+- **Make a profile** opens the rule editor with the game's program name and sensible
+  settings filled in (Performance, highest refresh rate). The profile switches those on
+  while the game runs and puts everything back when it closes (see Automatic profiles).
+- **Hide** removes a game from the list (Show hidden brings it back); Rescan looks again.
+
+The **performance overlay** is a small box in the top-left corner with CPU and GPU
+temperatures, clocks, GPU power and load, and the power mode, updated every second. It
+never takes focus and every click goes through it to the game. Switch it on from the tray
+menu (Performance overlay), or tick "Show the performance overlay while a game from this
+library runs" in the Games tab. It shows over games in borderless or windowed mode, which
+is how most games run on Windows 11; nothing that does not hook into a game can draw over
+exclusive fullscreen. An FPS counter is the next step.
+
+## Automatic profiles
+
+The window's **Automation** tab holds rules that change settings by themselves:
+
+- **When**: on battery, plugged in, or while one of a list of programs runs (pick a
+  running game from the list, or type its `.exe` name).
+- **Change**: any of power mode, fan curve, battery mode, keyboard light and refresh rate
+  (a rate in Hz, or the screen's lowest or highest).
+
+How they behave:
+
+- App rules win over power rules, and a rule higher in the list wins. The winner is
+  chosen per setting, so "on battery: 60 Hz" still holds while a game rule that only sets
+  the power mode runs.
+- A setting changes only when a rule starts or stops, never in between. If you change
+  something yourself while a rule runs, it is left as you set it.
+- When a rule ends, each of its settings goes back to what it was before the first rule
+  changed it, unless you changed it yourself in the meantime. This also works across a
+  restart of the tray app, because the rules' state is saved.
+- A trigger has to hold for two checks in a row (about 4 seconds), so a launcher that
+  restarts its game or a loose charger plug does not flip settings back and forth.
+- Every change shows a popup with the rule's name, appears in the tab's recent activity,
+  and is in History with the rule as its reason. A change refused because Lenovo Vantage
+  is running is tried again once Vantage is paused.
+
+Rules run in the tray app, which starts at login. They are saved in
+`%APPDATA%\LOQsmith\rules.json`. A switched-off example rule, "On battery: save power",
+is there on first start. `loqsmith rules` lists them and says which hold right now.
+
 ## Usage
 
-From the LOQsmith folder in an admin PowerShell (`.\loqsmith` runs `loqsmith.cmd`;
-`python -m loqsmith` works too):
+From the LOQsmith folder (`.\loqsmith` runs `loqsmith.cmd`; `python -m loqsmith` works
+too). With the service installed, a normal PowerShell is enough; without it, use an admin
+PowerShell. `loqsmith status` says which one is in use:
 
 ```powershell
 # Read-only
@@ -136,6 +210,10 @@ python probe.py --getters          # full firmware capability dump to JSON
 .\loqsmith vantage pause           # stop Lenovo Vantage's background services (reversible)
 .\loqsmith vantage resume          # give them back exactly the settings they had
 .\loqsmith vantage status
+.\loqsmith battery conservation    # normal | conservation | rapid (no argument: status + health)
+.\loqsmith lock winkey on          # fn | winkey | touchpad, on | off (no argument: status)
+.\loqsmith backlight 1             # keyboard light 0-2 (no argument: status)
+.\loqsmith display 60              # built-in screen refresh rate (no argument: status)
 ```
 
 If Vantage or Legion services are running, writes are refused (and logged as
@@ -158,7 +236,8 @@ The journal and snapshot live in `%LOCALAPPDATA%\LOQsmith\`.
 ## Project layout
 
 ```
-loqsmith/        the package: firmware access, tuning, safety, journal, CLI
+loqsmith/        the package: firmware access, tuning, safety, journal, rules, CLI
+loqsmith/gui/    tray app, quick panel, full window, games, rule editor, overlay, popups
 probe.py         standalone read-only capability probe
 tests/           offline tests against a simulated firmware (real capability tables)
 scripts/         PowerShell hardware test scripts (logs go to logs/)

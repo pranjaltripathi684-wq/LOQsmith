@@ -45,13 +45,30 @@ def attributed(source: str):
         _SOURCE.reset(token)
 
 
+# Why a change was asked for (e.g. "Rule: On battery"), added to every entry made meanwhile
+_REASON: contextvars.ContextVar[str | None] = contextvars.ContextVar("reason", default=None)
+
+
+@contextlib.contextmanager
+def because(reason: str | None):
+    token = _REASON.set(reason)
+    try:
+        yield
+    finally:
+        _REASON.reset(token)
+
+
 SHARED_STATE_DIR = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "LOQsmith"
 
 
 def use_shared_state_if_installed() -> bool:
     """Once the service is installed, every LOQsmith process uses its journal and saved
     originals in ProgramData, so there is one history and one restore point."""
-    if os.environ.get("LOQSMITH_STATE_DIR") or not SHARED_STATE_DIR.is_dir():
+    try:
+        installed = SHARED_STATE_DIR.is_dir()
+    except OSError:          # unreadable: behave as if not installed
+        installed = False
+    if os.environ.get("LOQSMITH_STATE_DIR") or not installed:
         return False
     set_state_dir(SHARED_STATE_DIR)
     return True
@@ -79,7 +96,9 @@ OK_STATUSES = {"applied", "noop", "observed"}
 
 def record(action: str, target: str, old=None, requested=None, readback=None,
            status: str = "applied", conflicts=None, error: str | None = None,
-           source: str | None = None) -> dict:
+           source: str | None = None, **details) -> dict:
+    """Append one entry. `details` adds extra facts (e.g. which interface was used);
+    they never replace the standard fields."""
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     entry = {
         "time": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -95,6 +114,10 @@ def record(action: str, target: str, old=None, requested=None, readback=None,
         "conflicts": conflicts or [],
         "error": error,
     }
+    for key, value in details.items():
+        entry.setdefault(key, value)
+    if _REASON.get():
+        entry.setdefault("reason", _REASON.get())
     with JOURNAL.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry, default=str) + "\n")
     return entry

@@ -1,6 +1,6 @@
-# install_service.ps1 - install (or update) the LOQsmith service. Run once from an
-# ADMIN PowerShell inside the LOQsmith folder; run again after changing the code or
-# after updating Python or pywin32.
+# install_service.ps1 - install (or update) the LOQsmith service. Run once from a
+# PowerShell inside the LOQsmith folder (Windows asks for admin rights itself); run again
+# after changing the code or after updating Python or pywin32.
 #
 #   powershell -ExecutionPolicy Bypass -File .\scripts\install_service.ps1
 #   powershell -ExecutionPolicy Bypass -File .\scripts\install_service.ps1 -NoAutostart
@@ -18,8 +18,15 @@
 #  5. registers a scheduled task that starts the service as SYSTEM at boot
 #  6. (unless -NoAutostart) starts the tray app at login as YOU, without admin
 #  7. asks the service whether it answers, reads the firmware, and is protected
-param([switch]$NoAutostart)
+param([switch]$NoAutostart, [switch]$Elevated)
 $ErrorActionPreference = "Stop"
+
+# In the admin window started below, keep the window open after an error so it can be read.
+trap {
+    Write-Host "`nERROR: $($_.Exception.Message)" -ForegroundColor Red
+    if ($Elevated) { Read-Host "`nPress Enter to close this window" | Out-Null }
+    exit 10
+}
 
 # Windows PowerShell 5.1 turns any stderr output of a native program into a terminating
 # error under "Stop"; run native tools (python, icacls) with "Continue" and check
@@ -30,9 +37,31 @@ function Invoke-Native([scriptblock]$Block) {
     try { & $Block } finally { $ErrorActionPreference = $saved }
 }
 
+# Started from a normal PowerShell: ask Windows for admin rights (its usual Yes/No prompt)
+# and run this script again in a new admin window. This window waits for the result.
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw "Run this from an administrator PowerShell."
+    if ($Elevated) { throw "Windows did not give this window administrator rights." }
+    Write-Host "Installing the LOQsmith service needs administrator rights. Windows will ask you now;"
+    Write-Host "it then runs in a new window."
+    $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"", "-Elevated")
+    if ($NoAutostart) { $argList += "-NoAutostart" }
+    try {
+        $proc = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $argList `
+            -Verb RunAs -Wait -PassThru
+    } catch {
+        Write-Host "Nothing changed: Windows did not get administrator approval." -ForegroundColor Yellow
+        exit 1
+    }
+    switch ($proc.ExitCode) {
+        0       { Write-Host "Done: the service is installed and passed its check." -ForegroundColor Green
+                  Write-Host "Quit any running tray app, then start it WITHOUT admin:  .\loqsmith-tray" }
+        3       { Write-Host "Installed, with a warning: read the yellow text in the other window." -ForegroundColor Yellow }
+        10      { Write-Host "The install did not finish; the other window showed why. Nothing was half-changed." -ForegroundColor Yellow }
+        default { Write-Host "Installed, but the service did not pass its check; the other window showed why." -ForegroundColor Yellow
+                  Write-Host "Log: $env:ProgramData\LOQsmith\service.log" }
+    }
+    exit $proc.ExitCode
 }
 $repo  = Split-Path $PSScriptRoot -Parent
 $dest  = Join-Path $env:ProgramFiles "LOQsmith"
@@ -65,7 +94,7 @@ $out | ForEach-Object { Write-Host $_ }
 $rtpy  = Join-Path $stage "runtime\python.exe"
 $probe = "import os, sys; os.environ['LOQSMITH_STATE_DIR'] = r'$state'; sys.path.insert(0, r'$stage'); " +
          "import pythoncom, pywintypes, win32api, win32com.client, win32con, win32file, win32pipe, win32security, win32service; " +
-         "import loqsmith.integrity, loqsmith.ops, loqsmith.vantage, loqsmith.service.__main__, loqsmith.service.check, loqsmith.service.pipe, loqsmith.service.protocol; " +
+         "import loqsmith.devices, loqsmith.display, loqsmith.energy, loqsmith.integrity, loqsmith.ops, loqsmith.vantage, loqsmith.service.__main__, loqsmith.service.check, loqsmith.service.pipe, loqsmith.service.protocol; " +
          "assert os.path.normcase(sys.prefix) == os.path.normcase(r'$stage\runtime'), 'runs from ' + sys.prefix; " +
          "print('Copy works on its own:', sys.prefix)"
 $out = Invoke-Native { & $rtpy -I -B -c $probe 2>&1 }
@@ -159,3 +188,5 @@ if ($code -eq 0) {
     Write-Host "`nService check failed. Log: $state\service.log" -ForegroundColor Yellow
     $out | ForEach-Object { Write-Host "  $_" }
 }
+if ($Elevated) { Read-Host "`nPress Enter to close this window" | Out-Null }
+exit $code

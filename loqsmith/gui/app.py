@@ -18,11 +18,15 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 from .. import __version__, journal, safety
 from .backend import Backend
 from .icons import mode_icon
+from .osd import Osd
+from .overlay import Overlay
 from .panel import MODES, QuickPanel
 
 APP_ID = "LOQsmith-tray"
 POLL_OPEN_MS = 2000     # panel visible: live readings incl. GPU power
 POLL_CLOSED_MS = 5000   # panel hidden: mode + temperatures only (lets the dGPU sleep)
+RULES_MS = 2000         # automatic profiles: power source and running apps (cheap checks)
+OVERLAY_MS = 1000       # performance overlay showing: refresh every second
 
 
 def _relaunch_as_admin() -> bool:
@@ -52,11 +56,27 @@ class TrayApp(QObject):
     _verify_fans = Signal()
     _pause_vantage = Signal()
     _resume_vantage = Signal()
+    _battery_mode = Signal(str)
+    _lock = Signal(str, bool)
+    _backlight = Signal(int)
+    _refresh_rate = Signal(int)
+    _set_rules = Signal(list)
+    _rules_tick = Signal()
+    _send_rules = Signal()
+    _scan_games = Signal()
+    _add_game = Signal(str, str)
+    _hide_game = Signal(str)
+    _unhide_games = Signal()
+    _overlay_auto = Signal(bool)
+    _send_library = Signal()
 
     def __init__(self, app: QApplication, backend: Backend, use_tray: bool = True):
         super().__init__()
         self.app = app
         self.panel = QuickPanel()
+        self.osd = Osd()
+        self.overlay = Overlay()
+        self.overlay_auto = False      # show the overlay while a library game runs
         self.state: dict = {}
 
         # worker thread
@@ -76,11 +96,29 @@ class TrayApp(QObject):
         self._verify_fans.connect(self.backend.verify_fans)
         self._pause_vantage.connect(self.backend.pause_vantage)
         self._resume_vantage.connect(self.backend.resume_vantage)
+        self._battery_mode.connect(self.backend.set_battery_mode)
+        self._lock.connect(self.backend.set_lock)
+        self._backlight.connect(self.backend.set_keyboard_backlight)
+        self._refresh_rate.connect(self.backend.set_refresh_rate)
+        self._set_rules.connect(self.backend.set_rules)
+        self._rules_tick.connect(self.backend.automation_tick)
+        self._send_rules.connect(self.backend.send_automation)
+        self.backend.automation_state.connect(self.panel.update_automation)
+        self._scan_games.connect(self.backend.scan_library)
+        self._add_game.connect(self.backend.add_game)
+        self._hide_game.connect(self.backend.hide_game)
+        self._unhide_games.connect(self.backend.unhide_games)
+        self._overlay_auto.connect(self.backend.set_overlay_auto)
+        self._send_library.connect(self.backend.send_library)
+        self.backend.state.connect(self.overlay.update_state)
+        self.backend.library_state.connect(self.on_library)
+        self.backend.game_running.connect(self.on_game_running)
         self.window = None
         self.backend.state.connect(self.on_state)
         self.backend.result.connect(self.panel.show_result)
         self.backend.busy.connect(self.panel.set_busy)
         self.backend.alert.connect(self.notify)
+        self.backend.osd.connect(self.osd.show_message)
         self.thread.start()
 
         # panel -> backend
@@ -90,6 +128,8 @@ class TrayApp(QObject):
         self.panel.override_changed.connect(self._override)
         self.panel.request_pause_vantage.connect(self._pause_vantage)
         self.panel.request_resume_vantage.connect(self._resume_vantage)
+        self.panel.request_battery_mode.connect(self._battery_mode)
+        self.panel.request_refresh.connect(self._refresh_rate)
         self.panel.open_full.connect(self.open_full_window)
         self.panel.visibility_changed.connect(self.on_panel_visible)
 
@@ -106,6 +146,12 @@ class TrayApp(QObject):
         self.timer.timeout.connect(self._refresh)
         self.timer.start(POLL_CLOSED_MS)
         self._refresh.emit()
+        # rules run all the time, whether or not a window is open
+        self.rules_timer = QTimer(self)
+        self.rules_timer.timeout.connect(self._rules_tick)
+        self.rules_timer.start(RULES_MS)
+        self._send_rules.emit()
+        self._send_library.emit()
 
     # ---- tray ----------------------------------------------------------------------
 
@@ -139,6 +185,9 @@ class TrayApp(QObject):
         self.vantage_action.triggered.connect(self._toggle_vantage)
         self.vantage_action.setVisible(False)
         menu.addAction(self.vantage_action)
+        self.overlay_action = QAction("Performance overlay", menu, checkable=True)
+        self.overlay_action.toggled.connect(lambda on: self.set_overlay(on))
+        menu.addAction(self.overlay_action)
         menu.addSeparator()
         quit_ = QAction("Quit LOQsmith", menu)
         quit_.triggered.connect(self.quit)
@@ -164,11 +213,36 @@ class TrayApp(QObject):
             self.panel.show_near(self.tray.geometry() if self.tray else None)
 
     def on_panel_visible(self, _visible: bool = False) -> None:
-        watching = self.panel.isVisible() or bool(self.window and self.window.isVisible())
+        overlay = self.overlay.isVisible()
+        watching = (self.panel.isVisible() or bool(self.window and self.window.isVisible())
+                    or overlay)
         self._gpu_details.emit(watching)
-        self.timer.setInterval(POLL_OPEN_MS if watching else POLL_CLOSED_MS)
+        self.timer.setInterval(OVERLAY_MS if overlay else
+                               POLL_OPEN_MS if watching else POLL_CLOSED_MS)
         if watching:
             self._refresh.emit()
+
+    # ---- overlay ---------------------------------------------------------------------
+
+    def set_overlay(self, on: bool, auto: bool = False) -> None:
+        if on:
+            self.overlay.show_overlay(auto)
+        else:
+            self.overlay.hide()
+        if getattr(self, "overlay_action", None) is not None:
+            self.overlay_action.blockSignals(True)
+            self.overlay_action.setChecked(on)
+            self.overlay_action.blockSignals(False)
+        self.on_panel_visible()
+
+    def on_library(self, data: dict) -> None:
+        self.overlay_auto = bool(data.get("overlay_auto"))
+
+    def on_game_running(self, name: str) -> None:
+        if name and self.overlay_auto and not self.overlay.isVisible():
+            self.set_overlay(True, auto=True)
+        elif not name and self.overlay.isVisible() and self.overlay.auto:
+            self.set_overlay(False)
 
     def on_window_visible(self, visible: bool) -> None:
         self._details_wanted.emit(visible)
@@ -220,12 +294,27 @@ class TrayApp(QObject):
         w.override_changed.connect(self._override)
         w.request_pause_vantage.connect(self._pause_vantage)
         w.request_resume_vantage.connect(self._resume_vantage)
+        w.request_battery_mode.connect(self._battery_mode)
+        w.request_lock.connect(self._lock)
+        w.request_backlight.connect(self._backlight)
+        w.request_refresh.connect(self._refresh_rate)
+        w.request_rules.connect(self._set_rules)
+        self.backend.automation_state.connect(w.automation_page.update_automation)
+        w.request_scan_games.connect(self._scan_games)
+        w.request_add_game.connect(self._add_game)
+        w.request_hide_game.connect(self._hide_game)
+        w.request_unhide_games.connect(self._unhide_games)
+        w.request_overlay_auto.connect(self._overlay_auto)
+        w.game_launched.connect(lambda name: self.osd.show_message("game", "Starting", name))
+        self.backend.library_state.connect(w.games_page.update_library)
         w.visibility_changed.connect(self.on_window_visible)
         self.backend.details.connect(w.update_details)
         self.backend.result.connect(w.show_result)
         self.backend.busy.connect(w.set_busy)
         if self.state:
             w.update_state(self.state)
+        self._send_rules.emit()
+        self._send_library.emit()
         return w
 
     def open_full_window(self) -> None:
@@ -238,6 +327,8 @@ class TrayApp(QObject):
 
     def quit(self) -> None:
         self.timer.stop()
+        self.rules_timer.stop()
+        self.overlay.hide()
         self.thread.quit()
         self.thread.wait(3000)
         if self.tray:
@@ -291,8 +382,9 @@ def main(argv=None) -> int:
                 QMessageBox.Warning, "LOQsmith service is not running",
                 "LOQsmith normally runs as a normal user and asks its small background "
                 "service to change the hardware. That service isn't running.\n\n"
-                "To install it once, run in an admin PowerShell in the LOQsmith folder:\n"
-                "    .\\scripts\\install_service.ps1\n\n"
+                "To install it once, run this in PowerShell in the LOQsmith folder "
+                "(Windows asks for admin rights itself):\n"
+                "    powershell -ExecutionPolicy Bypass -File .\\scripts\\install_service.ps1\n\n"
                 "Or restart LOQsmith as administrator to control the hardware directly.")
             yes = box.addButton("Restart as administrator", QMessageBox.AcceptRole)
             box.addButton("Quit", QMessageBox.RejectRole)

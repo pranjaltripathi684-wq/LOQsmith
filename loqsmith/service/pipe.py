@@ -56,8 +56,13 @@ def _read_message(handle, limit: int) -> bytes:
 class ClientBase:
     """Request/response logic, independent of the transport (tests use a loopback)."""
 
+    why: str | None = None      # label sent with each request while set (see because())
+
     def call(self, op: str, **args):
-        raw = self._roundtrip(protocol.encode({"v": protocol.VERSION, "op": op, "args": args}))
+        request = {"v": protocol.VERSION, "op": op, "args": args}
+        if self.why:
+            request["why"] = self.why
+        raw = self._roundtrip(protocol.encode(request))
         resp = json.loads(raw.decode("utf-8"))
         if resp.get("ok"):
             return resp.get("result")

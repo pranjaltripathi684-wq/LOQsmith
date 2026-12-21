@@ -5,7 +5,8 @@ from collections import deque
 
 from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QFrame, QGridLayout,
+                               QHBoxLayout,
                                QHeaderView, QLabel, QMainWindow, QPushButton, QSlider,
                                QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
                                QVBoxLayout, QWidget)
@@ -13,6 +14,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QGridLayout
 from .. import __version__, journal
 from .icons import color_of, mode_icon
 from .panel import MODES, friendly_conflicts
+from .games import GamesPage
+from .rules import AutomationPage
 from .widgets import FanCurveEditor, LineChart
 
 LABELS = {
@@ -25,6 +28,24 @@ LABELS = {
     "gpu_temp": ("GPU temperature limit", "°C"),
     "gpu_aux": ("GPU-related limit (meaning unconfirmed)", "W"),
 }
+VIA_TEXT = {"lighting": "set through Lenovo's lighting interface",
+            "lighting+driver": "set through Lenovo's lighting interface, then the Energy driver",
+            "driver": "set through the Energy driver"}
+
+
+def note_of(r: dict) -> str:
+    """Note column: errors, plus how a change was made and what the lighting interface
+    reported, so a keyboard-light entry shows whether both stayed in step."""
+    bits = [r[k] for k in ("reason", "error", "note") if r.get(k)]
+    if r.get("via"):
+        bits.append(VIA_TEXT.get(r["via"], r["via"]))
+    if "lighting_level" in r:
+        bits.append(f"lighting interface reports {r['lighting_level']}")
+    if journal.status_of(r) == "observed" and r.get("source"):
+        bits.append(str(r["source"]))
+    return "; ".join(str(b) for b in bits)
+
+
 STATUS_COLORS = {"applied": "#34d399", "noop": "#9ca3af", "observed": "#60a5fa",
                  "blocked": "#fbbf24", "mismatch": "#f87171", "failed": "#f87171"}
 
@@ -57,6 +78,11 @@ QSlider::handle:horizontal { background: ACCENT; width: 14px; margin: -6px 0; bo
 QTableWidget { background: #151820; border: 1px solid #222631; border-radius: 8px;
                gridline-color: #222631; }
 QHeaderView::section { background: #1a1d24; color: #9ca3af; border: none; padding: 6px; }
+QListWidget { background: #151820; border: 1px solid #222631; border-radius: 8px;
+              color: #d1d5db; padding: 4px; }
+QLineEdit { background: #151820; border: 1px solid #2b303b; border-radius: 6px;
+            padding: 5px 8px; color: #f9fafb; }
+QCheckBox { color: #d1d5db; }
 QStatusBar { color: #9ca3af; }
 """
 
@@ -152,6 +178,17 @@ class MainWindow(QMainWindow):
     override_changed = Signal(bool)
     request_pause_vantage = Signal()
     request_resume_vantage = Signal()
+    request_battery_mode = Signal(str)
+    request_lock = Signal(str, bool)
+    request_backlight = Signal(int)
+    request_refresh = Signal(int)
+    request_rules = Signal(list)
+    request_scan_games = Signal()
+    request_add_game = Signal(str, str)
+    request_hide_game = Signal(str)
+    request_unhide_games = Signal()
+    request_overlay_auto = Signal(bool)
+    game_launched = Signal(str)
     visibility_changed = Signal(bool)
 
     def __init__(self):
@@ -166,10 +203,27 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
         self.tabs.addTab(self._dashboard(), "Dashboard")
+        self.games_page = GamesPage()
+        for signal, target in ((self.games_page.request_scan, self.request_scan_games),
+                               (self.games_page.request_add, self.request_add_game),
+                               (self.games_page.request_hide, self.request_hide_game),
+                               (self.games_page.request_unhide, self.request_unhide_games),
+                               (self.games_page.request_overlay_auto, self.request_overlay_auto),
+                               (self.games_page.launched, self.game_launched)):
+            signal.connect(target)
+        self.tabs.addTab(self.games_page, "Games")
         self.tabs.addTab(self._tuning(), "Tuning")
         self.tabs.addTab(self._fans(), "Fans")
-        self.tabs.addTab(self._history(), "History")
-        self.tabs.currentChanged.connect(lambda i: i == 3 and self.reload_history())
+        self.tabs.addTab(self._device(), "Device")
+        self.automation_page = AutomationPage()
+        self.automation_page.rules_changed.connect(self.request_rules)
+        self.automation_page.rules_updated.connect(self.games_page.set_rules)
+        self.games_page.profiles = self.automation_page
+        self.tabs.addTab(self.automation_page, "Automation")
+        self.history_page = self._history()
+        self.tabs.addTab(self.history_page, "History")
+        self.tabs.currentChanged.connect(
+            lambda i: self.tabs.widget(i) is self.history_page and self.reload_history())
         self.statusBar().showMessage("Every change is checked against the firmware's limits, "
                                      "read back, and logged.")
         self._accent("balanced")
@@ -375,6 +429,126 @@ class MainWindow(QMainWindow):
 
     # ---- History -----------------------------------------------------------------------
 
+    # ---- Device: battery, keyboard, touchpad, screen ----------------------------------
+
+    def _exclusive_row(self, items, signal, tips=None) -> tuple[QHBoxLayout, dict]:
+        row, group, buttons = QHBoxLayout(), QButtonGroup(self), {}
+        group.setExclusive(True)
+        for key, text in items:
+            b = QPushButton(text, checkable=True)
+            if tips and key in tips:
+                b.setToolTip(tips[key])
+            b.clicked.connect(lambda _=False, k=key: signal.emit(k))
+            group.addButton(b)
+            buttons[key] = b
+            row.addWidget(b)
+        row.addStretch()
+        return row, buttons
+
+    def _device(self) -> QWidget:
+        page = QWidget(objectName="page")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(20, 16, 20, 16)
+        lay.setSpacing(10)
+
+        lay.addWidget(QLabel("Battery", objectName="h1"))
+        row, self.dev_battery = self._exclusive_row(
+            [("normal", "Normal"), ("conservation", "Conservation"), ("rapid", "Rapid charge")],
+            self.request_battery_mode,
+            {"normal": "Charges to 100%.",
+             "conservation": "Stops at about 80% while plugged in, so the battery ages more "
+                             "slowly. Best if the laptop is mostly on its charger.",
+             "rapid": "Charges faster, with more heat. Turns conservation off."})
+        lay.addLayout(row)
+        self.battery_info = QLabel("", objectName="muted", wordWrap=True)
+        lay.addWidget(self.battery_info)
+
+        lay.addWidget(QLabel("Keyboard and touchpad", objectName="h2"))
+        row, self.dev_backlight = self._exclusive_row(
+            [(0, "Light off"), (1, "Low"), (2, "High")], self.request_backlight)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        self.dev_locks = {}
+        for key, text, tip in [
+                ("fn_lock", "Fn lock", "F1-F12 act as function keys without holding Fn."),
+                ("win_key_lock", "Win-key lock", "The Windows key on the built-in keyboard "
+                                                 "does nothing, so it cannot interrupt a game."),
+                ("touchpad_lock", "Touchpad lock", "The touchpad stops responding. Keep a "
+                                                   "mouse handy, or unlock it with the keyboard "
+                                                   "(Tab to this button, then Space).")]:
+            b = QPushButton(text, checkable=True)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda checked, k=key: self.request_lock.emit(k, checked))
+            self.dev_locks[key] = b
+            row.addWidget(b)
+        row.addStretch()
+        lay.addLayout(row)
+
+        lay.addWidget(QLabel("Built-in screen", objectName="h2"))
+        self.screen_row = QHBoxLayout()
+        self.screen_group = QButtonGroup(self)
+        self.screen_group.setExclusive(True)
+        self.screen_buttons: dict = {}
+        holder = QWidget()
+        holder.setLayout(self.screen_row)
+        lay.addWidget(holder)
+        self.screen_info = QLabel("", objectName="muted", wordWrap=True)
+        lay.addWidget(self.screen_info)
+        lay.addStretch()
+        lay.addWidget(QLabel("Battery, keyboard and touchpad changes are read back and logged, "
+                             "and Restore all puts them back. The refresh rate is a normal "
+                             "Windows setting, changed by the app as you.",
+                             objectName="muted", wordWrap=True))
+        return page
+
+    def _update_device(self, st: dict) -> None:
+        dev = st.get("devices") or {}
+        mode = dev.get("battery_mode")
+        for key, b in self.dev_battery.items():
+            b.setEnabled(mode is not None)
+            b.setChecked(key == mode)
+        bat = st.get("battery") or {}
+        bits = []
+        if bat.get("percent") is not None:
+            bits.append(f"Charge {bat['percent']}%, " + ("on AC" if bat.get("on_ac") else "on battery"))
+        if bat.get("health_percent") is not None:
+            bits.append(f"health {bat['health_percent']}% ({bat.get('full_mwh', 0) / 1000:.1f} of "
+                        f"{bat.get('design_mwh', 0) / 1000:.1f} Wh)")
+        if bat.get("cycles") is not None:
+            bits.append(f"{bat['cycles']} charge cycles")
+        self.battery_info.setText(" · ".join(bits) if bits else
+                                  ("Battery mode is not available on this laptop."
+                                   if mode is None else ""))
+        light = dev.get("keyboard_backlight")
+        for level, b in self.dev_backlight.items():
+            b.setVisible(light is None or level <= light.get("max", 2))
+            b.setEnabled(light is not None)
+            b.setChecked(light is not None and light.get("level") == level)
+        for key, b in self.dev_locks.items():
+            value = dev.get(key)
+            b.setEnabled(value is not None)
+            b.setChecked(bool(value))
+        self._update_screen(st.get("display"))
+
+    def _update_screen(self, d: dict | None) -> None:
+        rates = (d or {}).get("rates") or []
+        if rates != list(self.screen_buttons):
+            for b in self.screen_buttons.values():
+                self.screen_group.removeButton(b)
+                b.deleteLater()
+            self.screen_buttons = {}
+            for hz in rates:
+                b = QPushButton(f"{hz} Hz", checkable=True)
+                b.clicked.connect(lambda _=False, v=hz: self.request_refresh.emit(v))
+                self.screen_group.addButton(b)
+                self.screen_row.addWidget(b)
+                self.screen_buttons[hz] = b
+        for hz, b in self.screen_buttons.items():
+            b.setChecked(hz == (d or {}).get("hz"))
+        self.screen_info.setText(
+            "The built-in screen is not active." if d is None else
+            "Lower rates save battery; 144 Hz makes games and scrolling smoother.")
+
     def _history(self) -> QWidget:
         page = QWidget(objectName="page")
         lay = QVBoxLayout(page)
@@ -423,7 +597,7 @@ class MainWindow(QMainWindow):
                 if r.get("readback") is not None and r.get("readback") != r.get("requested"):
                     change += f"  (read back {r.get('readback')})"
             cells = [str(r.get("time", ""))[:19].replace("T", " "), st, r.get("action", ""),
-                     r.get("target", ""), change, r.get("error") or ""]
+                     r.get("target", ""), change, note_of(r)]
             for c, text in enumerate(cells):
                 item = QTableWidgetItem(str(text))
                 if c == 1:
@@ -434,6 +608,7 @@ class MainWindow(QMainWindow):
 
     @Slot(dict)
     def update_state(self, st: dict) -> None:
+        self.automation_page.set_rates((st.get("display") or {}).get("rates"))
         name = st.get("mode_name")
         self._accent(name)
         self.setWindowIcon(mode_icon(name))
@@ -462,6 +637,7 @@ class MainWindow(QMainWindow):
         conflicts = st.get("conflicts") or []
         self.banner.setVisible(bool(conflicts))
         self.paused_bar.setVisible(bool(st.get("vantage_paused")) and not conflicts)
+        self._update_device(st)
         if conflicts:
             self.banner_text.setText(f"⚠ {friendly_conflicts(conflicts)} is running and "
                                      "controls the same settings, so changes are refused. "
@@ -501,7 +677,9 @@ class MainWindow(QMainWindow):
 
     @Slot(bool)
     def set_busy(self, busy: bool) -> None:
-        for b in [*self.mode_buttons.values(), self.pause_btn, self.resume_btn]:
+        for b in [*self.mode_buttons.values(), self.pause_btn, self.resume_btn,
+                  *self.dev_battery.values(), *self.dev_backlight.values(),
+                  *self.dev_locks.values(), *self.screen_buttons.values()]:
             b.setEnabled(not busy)
         if busy:
             self.apply_btn.setEnabled(False)

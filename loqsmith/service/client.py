@@ -4,6 +4,8 @@
 
 Lets the tray app run as a normal user: it never touches the firmware itself.
 """
+import contextlib
+
 from .pipe import ClientBase, PipeClient
 
 
@@ -15,6 +17,15 @@ class ServiceHardware:
 
     def ping(self) -> dict:
         return self.client.call("ping")
+
+    @contextlib.contextmanager
+    def because(self, why: str | None):
+        """Requests sent meanwhile carry `why`; History shows it next to the change."""
+        old, self.client.why = self.client.why, why
+        try:
+            yield
+        finally:
+            self.client.why = old
 
     # reads
     def state(self, gpu_details: bool = False) -> dict:
@@ -54,6 +65,21 @@ class ServiceHardware:
 
     def restore(self, force: bool = False, factory: bool = False):
         return self.client.call("restore", force=bool(force), factory=bool(factory))
+
+    def set_battery_mode(self, mode: str, force: bool = False):
+        return self.client.call("set_battery_mode", mode=mode, force=bool(force))
+
+    def set_fn_lock(self, on: bool, force: bool = False):
+        return self.client.call("set_fn_lock", on=bool(on), force=bool(force))
+
+    def set_win_key_lock(self, on: bool, force: bool = False):
+        return self.client.call("set_win_key_lock", on=bool(on), force=bool(force))
+
+    def set_touchpad_lock(self, on: bool, force: bool = False):
+        return self.client.call("set_touchpad_lock", on=bool(on), force=bool(force))
+
+    def set_keyboard_backlight(self, level: int, force: bool = False):
+        return self.client.call("set_keyboard_backlight", level=int(level), force=bool(force))
 
     def vantage_pause(self):
         return self.client.call("vantage_pause")

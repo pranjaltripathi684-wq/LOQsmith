@@ -292,6 +292,7 @@ class TestPanelButtons(HardwareBase):
 
     def tearDown(self):
         self.tray.timer.stop()
+        self.tray.rules_timer.stop()
         self.tray.thread.quit()
         self.tray.thread.wait(2000)
         self.panel.close()

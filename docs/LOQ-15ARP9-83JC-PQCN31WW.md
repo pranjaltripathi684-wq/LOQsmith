@@ -168,3 +168,26 @@ Fan curves set through `LENOVO_FAN_METHOD.Fan_Set_Table` take effect on both fan
 roughly 25 s lag before temperatures fell suggests the EC applies a new table on its own
 schedule (or at the next temperature step); not measured precisely, since this BIOS
 reports no fan RPM.
+
+## Everyday controls (`probe_daily.py`, read-only, 2026-12-19, plugged in)
+
+| Control | Where | Reading | Notes |
+|---|---|---|---|
+| Battery charge mode | Energy Management driver, code `0x831020F8`, read request `0xFF` | `0x00820022`: conservation (bit 5); rapid charge would be bit 2 | Battery held at 79.5% on AC and not charging, which confirms the reading |
+| Fn lock | driver code `0x831020E8`, read request `0x2` | `0x00000200`: bit 10 clear, off | One-level backlight bit (bit 4) clear |
+| Keyboard backlight | driver code `0x83102144`, capability request `0x1` | capability `0x5`: levels 0-2; status (request `0x22`) `0x5`: level 2 (high) | `LENOVO_LIGHTING_DATA` lists only Lighting_Id 0 / Control_Interface 1 / Type 0, not the white-keyboard entry (0, 0, 1) LLT uses, so the driver path applies |
+| Win-key lock | `LENOVO_GAMEZONE_DATA` `IsSupportDisableWinKey`, `GetWinKeyStatus` | supported (1), unlocked (0) | |
+| Touchpad lock | `IsSupportDisableTP`, `GetTPStatus` | supported (1), unlocked (0) | `LENOVO_UTILITY_DATA.GetIfSupportOrVersion(0x12)` = 0: not the precision-touchpad path |
+| Power adapter | `GetPowerChargeMode` | 1: charging normally | |
+| Built-in screen | `LENOVO_INTERNAL_PANEL_REFRESH_RATE_DATA`; Windows display modes | BOE0C29 on embedded DisplayPort (`VideoOutputTechnology` 11), 60-144 Hz; Windows lists 30, 48, 60, 75, 100, 120, 144 Hz at 1920x1080 | Attached to the NVIDIA adapter; `LENOVO_PANEL_METHOD` has no instance and `IsSupportOD` = 0 (no overdrive) |
+| Battery health | `BatteryStaticData`, `BatteryFullChargedCapacity`, `BatteryCycleCount` | 58,170 of 60,000 mWh (97.0%), 368 cycles | |
+
+Writes for these controls: pending the first test on hardware (v0.7).
+
+### Keyboard light and Fn+Space (0.7.1)
+
+- The keyboard light is also reported by Lenovo's lighting interface: `LENOVO_LIGHTING_DATA` lists lighting ID 0 (control interface 1, type 0) with 3 brightness levels, and `LENOVO_LIGHTING_METHOD.Get_Lighting_Current_Status(0)` returned level 3 while the Energy driver reported level 2 (high): the lighting interface counts from 1 (1 = off).
+- With 0.7 (driver writes only), Fn+Space misbehaved after a LOQsmith change (reported 2026-12-19).
+- 0.7.1 sets the light through the lighting interface (state type 0, level + 1), checks it through the driver, and falls back to the driver alone if needed. Fn+Space changes are logged as `observed` with the lighting interface's reading.
+- Verified on hardware (2026-12-19, service 0.7.1): Off, Low and High each went through the lighting interface, the driver read back the same level, the interface reported it too, and Fn+Space then continued from the level LOQsmith set.
+- Fn+Space presses within 15 s of a LOQsmith change to the same level were not logged as `observed` in 0.7.1; fixed afterwards (only the latest entry counts).
