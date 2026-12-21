@@ -12,7 +12,7 @@ GPU 87 C). They are LOQsmith design defaults, not Lenovo values.
 """
 import time
 
-from . import journal, power, sensors
+from . import journal, machine, power, sensors
 from .wmi_client import WmiClient
 
 DEFAULT_CPU_MAX = 95
@@ -22,6 +22,9 @@ DEFAULT_GPU_MAX = 85
 def run(wmi: WmiClient, interval: float = 2.0, cpu_max: int = DEFAULT_CPU_MAX,
         gpu_max: int = DEFAULT_GPU_MAX, strikes: int = 3, fallback: str = "balanced",
         on_tick=None, max_ticks: int | None = None) -> None:
+    reason = machine.read_only_reason()
+    if reason:                                  # it could watch, but never step in
+        raise RuntimeError(reason)
     hot = 0
     last_mode = power.get_mode(wmi)
     ticks = 0

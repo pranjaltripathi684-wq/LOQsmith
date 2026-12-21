@@ -17,7 +17,7 @@ try:
     from PySide6.QtWidgets import QApplication
     from loqsmith.gui.app import TrayApp
     from loqsmith.gui.backend import Backend
-    from loqsmith import fans, journal, tuning
+    from loqsmith import fans, journal, machine, tuning
 except ImportError:  # pragma: no cover
     QApplication = None
 
@@ -218,6 +218,36 @@ class TestMainWindow(TestTrayApp):
         self.win.filter.setCurrentText("blocked")
         self.assertGreaterEqual(self.win.table.rowCount(), 1)
         self.assertEqual(self.win.table.item(0, 1).text(), "blocked")
+
+    def test_untested_laptop_shows_why_and_switches_the_controls_off(self):
+        win, panel = self.win, self.panel
+        machine._known = machine.Machine("LENOVO", "83DV", "NMCN30WW", "LOQ 15IRX9")
+        self.tray._refresh.emit()
+        self.assertTrue(wait_for(self.app, lambda: panel.read_only and win.rows))
+        self.tray._details_wanted.emit(True)
+        for busy in (True, False):
+            win.set_busy(busy)
+            panel.set_busy(busy)
+        self.app.processEvents()
+        for w in [*panel.mode_buttons.values(), *panel.fan_buttons.values(), panel.restore_btn,
+                  *win.mode_buttons.values(), *win.rows.values(), win.apply_btn,
+                  win.fan_editor, win.fan_apply, *win.dev_battery.values(),
+                  *win.dev_backlight.values(), *win.dev_locks.values(), win.restore_btn]:
+            self.assertFalse(w.isEnabled(), w)
+        for w in (panel, win):
+            self.assertIn("not been tested on this laptop", w.banner_text.text())
+            self.assertFalse(w.banner.isHidden())
+            self.assertTrue(w.pause_btn.isHidden())
+        self.assertTrue(win.fan_lock.isHidden())
+        self.assertIn("not been tested", win.statusBar().currentMessage())
+        # back to normal if the laptop turns out to be a tested one after all
+        machine._known = tf.base.TESTED_LAPTOP
+        self.tray._refresh.emit()
+        self.assertTrue(wait_for(self.app, lambda: win.read_only is None))
+        self.assertTrue(win.mode_buttons["quiet"].isEnabled())
+        self.assertTrue(panel.mode_buttons["quiet"].isEnabled())
+        self.assertTrue(win.restore_btn.isEnabled())
+        self.assertTrue(win.banner.isHidden())
 
     def test_close_hides_but_app_keeps_running(self):
         self.win.close()

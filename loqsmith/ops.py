@@ -14,7 +14,8 @@ It also pauses and resumes Lenovo Vantage's background services (vantage.py), an
 the watchdog journals power-mode changes made outside LOQsmith (status "observed").
 
 Errors follow one convention, which the service protocol preserves:
-  RuntimeError  refused by a safety gate (conflicting software, format not verified)
+  RuntimeError  refused by a safety gate (laptop not tested, conflicting software, format
+                not verified)
   ValueError    refused because a value is outside the firmware's limits
   WmiError      the firmware call itself failed
 """
@@ -23,8 +24,8 @@ import datetime
 import threading
 import time
 
-from . import (actions, devices, display, energy, fans, journal, power, safety, sensors,
-               tuning, vantage, watchdog)
+from . import (actions, devices, display, energy, fans, journal, machine, power, safety,
+               sensors, tuning, vantage, watchdog)
 from .wmi_client import WmiClient, WmiError
 
 FAN_CHOICES = ("lenovo", *fans.PRESETS)
@@ -117,9 +118,11 @@ class Hardware:
         return self._services
 
     @contextlib.contextmanager
-    def _writing(self):
-        """Every write: under the lock, then re-read the mode so the watchdog can tell
-        LOQsmith's own changes from everyone else's."""
+    def _writing(self, action: str, requested=None):
+        """Every write: refused as a whole on a laptop LOQsmith was not tested on (before
+        any firmware call), then under the lock, then re-read the mode so the watchdog can
+        tell LOQsmith's own changes from everyone else's."""
+        safety.require_tested(action, "Lenovo settings", None, requested)
         with self.lock:
             try:
                 yield
@@ -238,6 +241,7 @@ class Hardware:
                 "sensors": s,
                 "fan_levels": levels,
                 "fan_choice": self._fan_choice(w, levels),
+                "read_only": machine.read_only_reason(),
                 "conflicts": self.conflicts(),
                 "vantage_paused": vantage.is_paused(),
                 "last_alert": self.last_alert,
@@ -301,11 +305,11 @@ class Hardware:
     # ---- writes --------------------------------------------------------------------
 
     def set_mode(self, name: str, force: bool = False):
-        with self._writing():
+        with self._writing("set_power_mode", name):
             return power.set_mode(self._w(), name, force=force)
 
     def set_features(self, changes: dict, force: bool = False):
-        with self._writing():
+        with self._writing("set_feature", changes):
             w = self._w()
             lims = tuning.limits(w)
             # validate everything first: either all changes are written or none
@@ -324,33 +328,33 @@ class Hardware:
                     for k, v in changes.items()]
 
     def tuning_preset(self, name: str, force: bool = False):
-        with self._writing():
+        with self._writing("apply_preset", name):
             return tuning.apply_preset(self._w(), name, force=force)
 
     def fan_preset(self, choice: str, force: bool = False):
-        with self._writing():
+        with self._writing("fan_set", choice):
             w = self._w()
             if choice == "lenovo":
                 return fans.restore_table(w, fans.baseline(w), force=force)
             return fans.set_curve(w, fans.PRESETS[choice], self.bios(), force=force)
 
     def fan_curve(self, levels: list, force: bool = False):
-        with self._writing():
+        with self._writing("fan_set", levels):
             return fans.set_curve(self._w(), [int(v) for v in levels], self.bios(), force=force)
 
     def fan_verify(self, force: bool = False):
-        with self._writing():
+        with self._writing("fan_verify"):
             e = fans.verify(self._w(), self.bios(), force=force)
             # before/after snapshots are large and only useful to the CLI
             return {k: v for k, v in e.items() if k not in ("before", "after")}
 
     def restore(self, force: bool = False, factory: bool = False):
-        with self._writing():
+        with self._writing("restore"):
             results = actions.restore_all(self._w(), self.bios(), force=force, factory=factory)
             return results + devices.restore(self._w(), self._energy(), self.support(), force)
 
     def _set_device(self, key: str, value, force: bool):
-        with self._writing():
+        with self._writing(f"set_{key}", value):
             return devices.set_value(key, value, self._w(), self._energy(), self.support(),
                                      force=force)
 
@@ -370,7 +374,10 @@ class Hardware:
         return self._set_device("keyboard_backlight", level, force)
 
     def vantage_pause(self) -> list[dict]:
-        """Stop and disable Lenovo Vantage's background services (undo: vantage_resume)."""
+        """Stop and disable Lenovo Vantage's background services (undo: vantage_resume).
+        Pointless where LOQsmith cannot replace it, so refused there; resuming always works,
+        for example after a BIOS update made this laptop an untested one."""
+        safety.require_tested("vantage_pause", "Lenovo Vantage")
         with self.lock:
             try:
                 return vantage.pause(self._svc())
@@ -387,7 +394,8 @@ class Hardware:
     # ---- watchdog ------------------------------------------------------------------
 
     def watchdog_tick(self, st: dict | None = None) -> str | None:
-        """Same rule as `loqsmith guard`. Returns a message when it reverted Custom mode."""
+        """Same rule as `loqsmith guard`. Returns a message when it reverted Custom mode.
+        On a laptop LOQsmith was not tested on it only watches: a revert is a write too."""
         with self.lock:
             st = st or self.state(devices=False)
             self._note_mode(st.get("mode"))
@@ -403,7 +411,8 @@ class Hardware:
             cpu, gpu = s.get("cpu_temp_c") or 0, s.get("gpu_temp_c") or 0
             hot = cpu >= watchdog.DEFAULT_CPU_MAX or gpu >= watchdog.DEFAULT_GPU_MAX
             self._hot = self._hot + 1 if hot else 0
-            if self._hot >= 3 and st.get("mode") == power.CUSTOM:
+            if (self._hot >= 3 and st.get("mode") == power.CUSTOM
+                    and not machine.read_only_reason()):
                 power.set_mode_value(self._w(), power.MODES["balanced"], force=True,
                                      action="watchdog_revert")
                 self._rebaseline()

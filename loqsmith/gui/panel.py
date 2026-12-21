@@ -88,6 +88,7 @@ class QuickPanel(QWidget):
         # closed straight away by that same click. We hide on deactivation instead.
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self._shown_at = 0.0
+        self.read_only: str | None = None      # why changes are off (laptop not tested)
         self.last_auto_hide = 0.0
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setFixedWidth(PANEL_WIDTH)
@@ -289,7 +290,13 @@ class QuickPanel(QWidget):
         else:
             self.values["gpu_w"].setText("idle")
         conflicts = st.get("conflicts") or []
-        if conflicts:
+        was, self.read_only = self.read_only, st.get("read_only")
+        self.pause_btn.setVisible(not self.read_only)      # neither would help
+        self.override.setVisible(not self.read_only)
+        if self.read_only:
+            self.banner_text.setText(self.read_only)
+            self.banner.show()
+        elif conflicts:
             self.banner_text.setText(f"⚠ {friendly_conflicts(conflicts)} is running and "
                                      "controls the same settings, so changes are refused.")
             self.override.blockSignals(True)
@@ -301,6 +308,8 @@ class QuickPanel(QWidget):
         self.paused_row.setVisible(bool(st.get("vantage_paused")) and not conflicts)
         self._update_battery(st)
         self._update_screen(st.get("display"))
+        if self.read_only or was:
+            self.set_busy(False)
         self.fit()
 
     def _update_battery(self, st: dict) -> None:
@@ -342,8 +351,10 @@ class QuickPanel(QWidget):
     @Slot(bool)
     def set_busy(self, busy: bool) -> None:
         for b in [*self.mode_buttons.values(), *self.fan_buttons.values(), self.restore_btn,
-                  self.pause_btn, self.resume_btn, *self.battery_buttons.values(),
-                  *self.screen_buttons]:
+                  self.pause_btn, *self.battery_buttons.values()]:
+            b.setEnabled(not busy and not self.read_only)
+        # the refresh rate is a Windows setting, and Vantage can always be resumed
+        for b in [self.resume_btn, *self.screen_buttons]:
             b.setEnabled(not busy)
 
     # ---- placement ---------------------------------------------------------------
