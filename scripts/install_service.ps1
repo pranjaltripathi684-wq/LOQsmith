@@ -4,6 +4,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File .\scripts\install_service.ps1
 #   powershell -ExecutionPolicy Bypass -File .\scripts\install_service.ps1 -NoAutostart
+#   ... -PresentMon C:\path\PresentMon-2.6.1-x64.exe     (no internet: use this copy)
 #
 # What it does:
 #  1. builds the new install in C:\Program Files\LOQsmith.new: the loqsmith package plus
@@ -11,14 +12,16 @@
 #     admins can write under Program Files, so a normal program cannot change the code
 #     or the interpreter the service runs, not even while it is being built.
 #  2. checks that copy works BEFORE touching the running service; on failure nothing
-#     changes
+#     changes. Then it fetches Intel's PresentMon (MIT licence) for the FPS counter: one
+#     pinned version from GitHub, kept only if its SHA-256 matches. Without it everything
+#     else still works.
 #  3. creates C:\ProgramData\LOQsmith for the journal/snapshot, writable only by
 #     SYSTEM and Administrators (users can read it), and moves your existing history in
 #  4. stops the old service and swaps in the new install
 #  5. registers a scheduled task that starts the service as SYSTEM at boot
 #  6. (unless -NoAutostart) starts the tray app at login as YOU, without admin
 #  7. asks the service whether it answers, reads the firmware, and is protected
-param([switch]$NoAutostart, [switch]$Elevated)
+param([switch]$NoAutostart, [string]$PresentMon, [switch]$Elevated)
 $ErrorActionPreference = "Stop"
 
 # In the admin window started below, keep the window open after an error so it can be read.
@@ -46,6 +49,11 @@ if (-not ([Security.Principal.WindowsPrincipal]$id).IsInRole([Security.Principal
     Write-Host "it then runs in a new window."
     $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"", "-Elevated")
     if ($NoAutostart) { $argList += "-NoAutostart" }
+    if ($PresentMon) {
+        # the admin window starts in another folder, so pass the full path
+        if (-not (Test-Path -LiteralPath $PresentMon -PathType Leaf)) { throw "No such file: $PresentMon" }
+        $argList += @("-PresentMon", "`"$((Resolve-Path -LiteralPath $PresentMon).ProviderPath)`"")
+    }
     try {
         $proc = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $argList `
             -Verb RunAs -Wait -PassThru
@@ -94,7 +102,7 @@ $out | ForEach-Object { Write-Host $_ }
 $rtpy  = Join-Path $stage "runtime\python.exe"
 $probe = "import os, sys; os.environ['LOQSMITH_STATE_DIR'] = r'$state'; sys.path.insert(0, r'$stage'); " +
          "import pythoncom, pywintypes, win32api, win32com.client, win32con, win32file, win32pipe, win32security, win32service; " +
-         "import loqsmith.devices, loqsmith.display, loqsmith.energy, loqsmith.integrity, loqsmith.ops, loqsmith.vantage, loqsmith.service.__main__, loqsmith.service.check, loqsmith.service.pipe, loqsmith.service.protocol; " +
+         "import loqsmith.devices, loqsmith.display, loqsmith.energy, loqsmith.framerate, loqsmith.integrity, loqsmith.ops, loqsmith.vantage, loqsmith.service.__main__, loqsmith.service.check, loqsmith.service.pipe, loqsmith.service.protocol; " +
          "assert os.path.normcase(sys.prefix) == os.path.normcase(r'$stage\runtime'), 'runs from ' + sys.prefix; " +
          "print('Copy works on its own:', sys.prefix)"
 $out = Invoke-Native { & $rtpy -I -B -c $probe 2>&1 }
@@ -103,6 +111,43 @@ if ($LASTEXITCODE -ne 0) {
     throw "The service's copy of Python failed its check; nothing was changed.`n$($out -join "`n")"
 }
 $out | ForEach-Object { Write-Host $_ }
+
+# PresentMon for the FPS counter. The address and SHA-256 come from the staged code
+# (loqsmith\framerate.py), the only place they are written down. The file is hashed where
+# it will stay, inside Program Files, so nothing can swap it after the check. Any problem
+# here is only a warning: the service works without it.
+$pmDir = Join-Path $stage "tools"
+$pmExe = Join-Path $pmDir "PresentMon.exe"
+$pmNew = Join-Path $pmDir "PresentMon.unchecked"
+try {
+    $ask = "import sys; sys.path.insert(0, r'$stage'); from loqsmith import framerate as f; print(f.URL); print(f.SHA256)"
+    $pin = @(Invoke-Native { & $rtpy -I -B -c $ask 2>&1 } | ForEach-Object { "$_".Trim() })
+    if ($LASTEXITCODE -ne 0 -or $pin.Count -ne 2) { throw "could not read which version to use: $pin" }
+    New-Item -ItemType Directory -Force $pmDir | Out-Null
+    $have = Join-Path $dest "tools\PresentMon.exe"
+    if ($PresentMon) {
+        $from = $PresentMon
+        Copy-Item -LiteralPath $PresentMon $pmNew
+    } elseif ((Test-Path $have) -and (Get-FileHash $have -Algorithm SHA256).Hash -eq $pin[1]) {
+        $from = "already installed"
+        Copy-Item $have $pmNew
+    } else {
+        $from = $pin[0]
+        Write-Host "Downloading PresentMon (about 1 MB): $from"
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = "SilentlyContinue"       # the progress bar makes 5.1 very slow
+        Invoke-WebRequest -Uri $from -OutFile $pmNew -UseBasicParsing -TimeoutSec 60
+    }
+    $got = (Get-FileHash $pmNew -Algorithm SHA256).Hash
+    if ($got -ne $pin[1]) { throw "the file from $from is not the pinned release (SHA-256 $got)" }
+    Move-Item $pmNew $pmExe
+    Write-Host "PresentMon: verified ($from)"
+} catch {
+    if (Test-Path $pmDir) { Remove-Item -Recurse -Force $pmDir }
+    Write-Host "No FPS counter for now: $($_.Exception.Message)" -ForegroundColor Yellow
+    Write-Host "Everything else is installed as usual. Run this script again to retry." -ForegroundColor Yellow
+}
+
 # Every file takes Program Files' rules (admins write, users read), whatever it had
 # before, and belongs to Administrators: an owner can always rewrite permissions, so a
 # file owned by your own account would let a normal program unlock it again.
@@ -137,6 +182,12 @@ do {
 } while ((Get-Date) -lt $deadline)
 foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
 if ($procs.Count) { Start-Sleep -Seconds 1 }
+# PresentMon ends with the service; make sure, because a running one locks its file. Only
+# ours (matched by its full path), and then the event-tracing session it leaves behind.
+Get-CimInstance Win32_Process -Filter "Name='PresentMon.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.ExecutablePath -eq (Join-Path $dest "tools\PresentMon.exe") } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Invoke-Native { & "$env:SystemRoot\System32\logman.exe" stop LOQsmith_FPS -ets 2>&1 | Out-Null }
 try {
     if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
     Rename-Item $stage "LOQsmith"

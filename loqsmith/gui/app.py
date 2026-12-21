@@ -49,6 +49,7 @@ class TrayApp(QObject):
     _restore = Signal()
     _override = Signal(bool)
     _gpu_details = Signal(bool)
+    _fps_wanted = Signal(bool)
     _details_wanted = Signal(bool)
     _set_features = Signal(dict)
     _tuning_preset = Signal(str)
@@ -89,6 +90,7 @@ class TrayApp(QObject):
         self._restore.connect(self.backend.restore_all)
         self._override.connect(self.backend.set_allow_override)
         self._gpu_details.connect(self.backend.set_gpu_details)
+        self._fps_wanted.connect(self.backend.set_fps_wanted)
         self._details_wanted.connect(self.backend.set_details_wanted)
         self._set_features.connect(self.backend.set_features)
         self._tuning_preset.connect(self.backend.apply_tuning_preset)
@@ -217,6 +219,7 @@ class TrayApp(QObject):
         watching = (self.panel.isVisible() or bool(self.window and self.window.isVisible())
                     or overlay)
         self._gpu_details.emit(watching)
+        self._fps_wanted.emit(overlay)
         self.timer.setInterval(OVERLAY_MS if overlay else
                                POLL_OPEN_MS if watching else POLL_CLOSED_MS)
         if watching:

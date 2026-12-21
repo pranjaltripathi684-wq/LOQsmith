@@ -7,5 +7,8 @@ loq_probe_*.json
 logs/
 *.jsonl
 
+# downloaded by the installer, never part of the repo
+tools/*.exe
+
 # update packages delivered outside git
 *.zip

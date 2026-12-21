@@ -191,3 +191,13 @@ Writes for these controls: pending the first test on hardware (v0.7).
 - 0.7.1 sets the light through the lighting interface (state type 0, level + 1), checks it through the driver, and falls back to the driver alone if needed. Fn+Space changes are logged as `observed` with the lighting interface's reading.
 - Verified on hardware (2026-12-19, service 0.7.1): Off, Low and High each went through the lighting interface, the driver read back the same level, the interface reported it too, and Fn+Space then continued from the level LOQsmith set.
 - Fn+Space presses within 15 s of a LOQsmith change to the same level were not logged as `observed` in 0.7.1; fixed afterwards (only the latest entry counts).
+
+## Frame rate through PresentMon (0.10.0, 2026-12-21)
+
+- PresentMon 2.6.1 runs as SYSTEM from the LOQsmith service on Windows 11 and reports frames
+  with LOQsmith's fixed command line. Measured with `fps` requests to service 0.10.0: a desktop
+  program (runtime DXGI) gave live values within about 6 s of the first request.
+- `service.log`: started 17:20:40, stopped 17:21:01 after the overlay stopped asking.
+- A program that draws only when something changes shows a low frame rate and long frame times
+  (up to 737 ms here). That is how it draws, not a slow GPU.
+- Not checked yet: agreement with a game's own FPS counter, and Vulkan and OpenGL games.

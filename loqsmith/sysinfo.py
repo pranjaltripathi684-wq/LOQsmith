@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pranjal Tripathi
-"""Facts for automatic profiles that any user may read, without the firmware or admin:
-the power source and the names of running programs. Both return "unknown" (None / an
-empty set) rather than raising, so a failed check never fires a rule."""
+"""Facts that any user may read, without the firmware or admin: the power source and the
+names of running programs (for automatic profiles), and the program in front (for the FPS
+counter). All return "unknown" (None / an empty set) rather than raising, so a failed check
+never fires a rule."""
 import ctypes
 import sys
 
@@ -44,11 +45,11 @@ def on_ac() -> bool | None:
     return {0: False, 1: True}.get(status.ACLineStatus)
 
 
-def running_exes() -> set[str]:
-    """Lower-case program names of every running process (names only: no handles are
-    opened, so this works for a normal user and for elevated games alike)."""
+def _processes() -> list[tuple[int, str]]:
+    """(process ID, program name) of every running process. Names only: no handles are
+    opened, so this works for a normal user and for elevated games alike."""
     if sys.platform != "win32":
-        return set()
+        return []
     from ctypes import wintypes
 
     class PROCESSENTRY32W(ctypes.Structure):  # noqa: N801 - Windows name
@@ -58,7 +59,7 @@ def running_exes() -> set[str]:
                     ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long),
                     ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
 
-    k32 = ctypes.windll.kernel32
+    k32 = ctypes.WinDLL("kernel32")
     k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
     k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     k32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(PROCESSENTRY32W)]
@@ -66,18 +67,41 @@ def running_exes() -> set[str]:
     k32.CloseHandle.argtypes = [ctypes.c_void_p]
     snap = k32.CreateToolhelp32Snapshot(0x2, 0)            # TH32CS_SNAPPROCESS
     if not snap or snap == ctypes.c_void_p(-1).value:
-        return set()
-    names: set[str] = set()
+        return []
+    found = []
     try:
         entry = PROCESSENTRY32W()
         entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
         ok = k32.Process32FirstW(snap, ctypes.byref(entry))
         while ok:
-            names.add(entry.szExeFile.lower())
+            found.append((entry.th32ProcessID, entry.szExeFile))
             ok = k32.Process32NextW(snap, ctypes.byref(entry))
     finally:
         k32.CloseHandle(snap)
-    return names
+    return found
+
+
+def running_exes() -> set[str]:
+    """Lower-case program names of every running process."""
+    return {name.lower() for _, name in _processes()}
+
+
+def foreground() -> tuple[int, str] | None:
+    """(process ID, program name) of the window in front, e.g. (4242, "game.exe")."""
+    if sys.platform != "win32":
+        return None
+    from ctypes import wintypes
+    u32 = ctypes.WinDLL("user32")
+    u32.GetForegroundWindow.argtypes = []
+    u32.GetForegroundWindow.restype = wintypes.HWND
+    u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    u32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    window = u32.GetForegroundWindow()
+    pid = wintypes.DWORD()
+    if not window or not u32.GetWindowThreadProcessId(window, ctypes.byref(pid)):
+        return None                              # e.g. while windows are switching
+    name = next((n for p, n in _processes() if p == pid.value), None)
+    return (pid.value, name) if name else None
 
 
 def apps_to_pick(running: set[str] | None = None) -> list[str]:

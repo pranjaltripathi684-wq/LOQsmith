@@ -9,6 +9,27 @@ import contextlib
 from .pipe import ClientBase, PipeClient
 
 
+def read_fps(hw, foreground) -> dict:
+    """Frame rate of the program in front, or why there is none. Never raises, so the
+    overlay and the command line can always show something. `foreground` returns
+    (process ID, program name) or None."""
+    def off(reason, detail):
+        return {"status": "off", "reason": reason, "detail": detail}
+
+    if not hasattr(hw, "fps"):
+        return off("needs the service", "The FPS counter needs the LOQsmith service.")
+    try:
+        front = foreground()
+        if front is None:
+            return {"status": "waiting", "detail": "no program is in front"}
+        return hw.fps(*front)
+    except Exception as e:  # noqa: BLE001 - e.g. the service is restarting
+        if "unknown operation" in str(e):        # a service from before the FPS counter
+            return off("update the service", "The installed LOQsmith service is too old for "
+                       "the FPS counter. Run scripts\\install_service.ps1 again.")
+        return off("no answer", f"No frame rate: {e}")
+
+
 class ServiceHardware:
     uses_service = True
 
@@ -42,6 +63,9 @@ class ServiceHardware:
 
     def vantage_status(self) -> dict:
         return self.client.call("vantage_status")
+
+    def fps(self, pid: int, exe: str) -> dict:
+        return self.client.call("fps", pid=int(pid), exe=str(exe))
 
     # writes
     def set_mode(self, name: str, force: bool = False):

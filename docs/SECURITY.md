@@ -34,7 +34,7 @@ and what is not covered yet.
 
 | Threat | Defence | Where |
 |---|---|---|
-| Caller sends an arbitrary command (the Vantage CVE pattern) | Fixed allowlist of 20 operations; unknown operations are refused | `service/protocol.py` `OPS` |
+| Caller sends an arbitrary command (the Vantage CVE pattern) | Fixed allowlist of 21 operations; unknown operations are refused | `service/protocol.py` `OPS` |
 | Caller smuggles data in arguments | Every argument typed and range-checked before any firmware code runs; unknown or missing arguments refused; no paths, class or method names ever come from the client | `service/protocol.py` `validate` |
 | Valid-looking value that is unsafe for this laptop | Values checked against the firmware's own min/max, allowed-value lists and steps; fan curves never below Lenovo's curve; multi-value changes all-or-nothing | `tuning.py`, `fans.py`, `ops.py` |
 | Malformed or huge messages | 64 KiB request limit; malformed JSON refused; protocol version checked | `service/protocol.py` |
@@ -46,6 +46,7 @@ and what is not covered yet.
 | The protection silently stops holding (manual start from a per-user Python, changed permissions, a folder on the import path that users can write) | At every start the service checks the owner and ACL of its code folder, interpreter, Python DLL, pywin32's DLL folder, **every folder on its import path** and its state folder; anything a non-admin could change is named in `service.log` and in `ping`, and the installer prints it in colour | `loqsmith/integrity.py`, `service/check.py` |
 | Journal or saved originals tampered with (e.g. a planted "fan format verified" file, or fake originals for restore to write back) | State in `C:\ProgramData\LOQsmith` with inheritance removed: SYSTEM/Administrators full control, Users read-only, owned by Administrators. Restore also re-validates saved fan tables | `scripts/install_service.ps1`, `fans.restore_table` |
 | Pausing Lenovo Vantage is abused to stop other services | The pause and resume operations take no arguments: they act only on the two service names fixed in `vantage.py`, and resume ignores any other name in the saved record. Resume only sets automatic, manual or disabled start types. The original settings are saved (admin-only folder) before anything changes; the uninstaller puts them back | `vantage.py`, `service/protocol.py`, `scripts/uninstall_service.ps1` |
+| The service runs a third-party program as SYSTEM (PresentMon, for the FPS counter), which could be swapped or steered | One pinned release: the installer keeps the download only if its SHA-256 matches, and the service checks the SHA-256 again before **every** start, together with the owner and ACL of the file and its folder; if either fails it is not started. The command line is fixed in the code. The `fps` request carries a process ID and a program name, which only choose which measured result is returned and never reach PresentMon. Its output is treated as untrusted text (bounded lines, checked numbers, bounded memory). It runs only while someone asks, in a job object that ends it with the service, and none of its options that write files is used. Its tracing session is ended with Windows' own `logman.exe`, by full path with fixed arguments | `framerate.py`, `service/protocol.py`, `scripts/install_service.ps1`, `tests/test_framerate.py` |
 | A request to Lenovo's Energy Management driver does something unintended | Only the exact requests in `energy.allowed()` are ever sent: battery reads and the four documented charge-mode commands, Fn lock read/on/off, and keyboard-light reads and level writes built from the light's own capability value. Anything else is refused before it reaches the driver, and every write is read back | `energy.py`, `tests/test_devices.py` |
 | A lighting request changes something other than the keyboard light | The lighting interface is only used for lighting ID 0, only where Lenovo lists it with exactly one more level than the driver's top level (the same light), and only with state type 0 and a level already checked against the driver's range. Class, method and ID are fixed in the code; nothing about them comes from the caller. The driver reads the result back, and the driver alone is used if the interface does not change the light | `devices.lighting_ok`, `devices._put_keyboard` |
 | A rule (automatic profile) is used to do something the buttons cannot | Rules live in the user's own folder and are treated as untrusted input: every field is checked against fixed choices and ranges, program names must look like `name.exe`, unknown fields are refused, and a rule that fails is left out rather than half used. A rule can only ask for the same service operations the app's buttons use, through the same checks, so editing the file gains nothing a user program could not already do | `automation.validate_rule`, `automation.load_rules` |
@@ -92,6 +93,13 @@ and what is not covered yet.
    Bypass` for that one process. They run whatever is in your LOQsmith folder, exactly
    as before when you opened an admin PowerShell yourself; the prompt does not make the
    folder's contents any more trusted, so keep it a folder only you write to.
+9. **PresentMon is trusted at its pinned version.** The hash proves the service runs exactly
+   the release Intel published, not that the release has no bugs. It parses event data that
+   any program on the laptop can influence, with SYSTEM rights, while the overlay shows.
+   Without the overlay or `loqsmith fps` it never runs, and leaving its file out turns off
+   only the FPS counter.
+10. **Any interactive user can read frame rates** of any running program by naming it. That
+   says which programs draw and how fast, which Task Manager largely shows anyway.
 
 ## Testing
 
@@ -113,6 +121,10 @@ libraries, tools and half-installed games skipped, both Steam cover layouts, Epi
 Ubisoft), program-name guesses, the launch checks (links with extra parts, other schemes
 and missing programs refused) and a tampered library file. `tests/test_games.py` checks
 the Games tab, one-click profiles that run while the game does, and the overlay.
+`tests/test_framerate.py` checks the FPS counter against simulated PresentMon output: odd
+and hostile lines, the FPS, 1% low and graph numbers, starting, idle stop, crash and retry,
+the old session ended before a new start, a missing, changed or writable file never started,
+bad arguments refused, and (on Windows) that the job object really ends a process.
 `tests/test_probe_daily.py` checks that the Phase 2 probe can only read.
 `tests/test_vantage.py` checks pausing and resuming Vantage against a simulated service
 manager (disable before stop, originals saved first, exact restore, a tampered record

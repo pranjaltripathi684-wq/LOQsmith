@@ -17,6 +17,7 @@ Design rules, chosen against the failures seen in Lenovo Vantage's 2025 CVEs
   * every write is journalled with the calling program as its source
 """
 import json
+import re
 
 from .. import energy, fans, power, tuning
 from ..wmi_client import WmiError
@@ -73,6 +74,17 @@ def _changes(v, name):
     return out
 
 
+# A program's file name as Windows allows it: no folders, drives, wildcards or quotes
+_EXE_NAME = re.compile(r'[^\\/:*?"<>|]{1,255}')
+
+
+def _exe_name(v, name):
+    if not isinstance(v, str) or not v.isprintable() or not _EXE_NAME.fullmatch(v):
+        raise ProtocolError("invalid", f"{name} must be a program's file name, "
+                                       "such as game.exe")
+    return v
+
+
 # op -> (method on ops.Hardware, {arg: (checker, default or REQUIRED)}, writes?)
 REQUIRED = object()
 OPS = {
@@ -81,6 +93,10 @@ OPS = {
     "details":       ("details", {}, False),
     "journal":       ("journal", {"n": (_int_range(1, 500), 200)}, False),
     "recheck":       ("recheck_conflicts", {}, False),
+    # Frame rate of one running program, from framerate.FpsMonitor instead of Hardware.
+    # The arguments only choose which measured result comes back (pid 0: by name only).
+    "fps":           (None, {"pid": (_int_range(0, 2**32 - 1), REQUIRED),
+                             "exe": (_exe_name, REQUIRED)}, False),
     "set_mode":      ("set_mode", {"name": (_choice(set(power.MODES)), REQUIRED),
                                    "force": (_bool, False)}, True),
     "set_features":  ("set_features", {"changes": (_changes, REQUIRED),
@@ -185,12 +201,14 @@ def to_exception(error: dict) -> Exception:
 class Dispatcher:
     """Turns validated requests into calls on one ops.Hardware, attributed to the caller."""
 
-    def __init__(self, hardware, version: str, log=None, runtime: dict | None = None):
+    def __init__(self, hardware, version: str, log=None, runtime: dict | None = None,
+                 frames=None):
         self.hw = hardware
         self.version = version
         self.log = log or (lambda msg: None)
         # What the service found about its own Python at startup (integrity.check_runtime)
         self.runtime = runtime
+        self.frames = frames         # framerate.FpsMonitor; never on the firmware thread
 
     def handle(self, raw: bytes, caller: str) -> bytes:
         from .. import journal
@@ -204,6 +222,12 @@ class Dispatcher:
                 result = {"service": "LOQsmith", "version": self.version, "protocol": VERSION}
                 if self.runtime is not None:
                     result["runtime"] = self.runtime
+                if self.frames is not None:
+                    result["fps"] = self.frames.ready()
+            elif op == "fps":
+                result = (self.frames.query(**args) if self.frames is not None else
+                          {"status": "off", "reason": "not available",
+                           "detail": "this service cannot measure frame rates"})
             else:
                 with journal.attributed(caller), journal.because(why):
                     result = getattr(self.hw, method)(**args)
