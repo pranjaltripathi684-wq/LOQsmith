@@ -17,7 +17,8 @@ What is copied:
   * DLLs\\ (the standard library's compiled modules)
   * the standard library, minus parts the service never uses (tests, IDLE, tkinter,
     turtle demos, ensurepip) and minus site-packages
-  * pywin32, the one third-party package the service needs (from its install record)
+  * pywin32, the one third-party package the service needs (from its install record), with
+    an empty cache of its own (see empty_com_cache)
 
 PySide6 and every other package stay out. The tray app keeps using your own Python,
 which is fine: it only ever runs with your own rights.
@@ -27,6 +28,7 @@ the service gets the update too.
 """
 import importlib.metadata
 import json
+import pickle
 import platform
 import shutil
 import sys
@@ -90,6 +92,22 @@ def copy_package(dist, out: Path) -> int:
     return count
 
 
+def empty_com_cache(site: Path) -> None:
+    """Give pywin32 its cache of generated COM classes, empty, inside this protected folder.
+
+    pywin32 reads that cache whenever win32com.client is imported, and it is a pickle:
+    reading one can run any code. Without a gen_py folder next to its own files, pywin32
+    looks in the temp folder instead. For the service that is C:\\Windows\\Temp, where every
+    program may create files, so any of them could have got its code run as SYSTEM."""
+    cache = site / "win32com" / "gen_py"
+    cache.mkdir(parents=True)
+    (cache / "__init__.py").write_bytes(
+        b"# Empty on purpose: keeps pywin32's cache out of the temp folder, where any program\n"
+        b"# could change it (see empty_com_cache in LOQsmith's scripts/build_runtime.py).\n")
+    # what pywin32 writes itself when it knows no classes: its version number, then no entries
+    (cache / "dicts.dat").write_bytes(pickle.dumps(1, 4) + pickle.dumps({}, 4))
+
+
 def build(src: Path, out: Path, packages=PACKAGES,
           find=importlib.metadata.distribution) -> dict:
     if out.exists():
@@ -102,6 +120,7 @@ def build(src: Path, out: Path, packages=PACKAGES,
     (out / "Lib" / "site-packages").mkdir(exist_ok=True)
     for dist in dists.values():
         copy_package(dist, out)
+    empty_com_cache(out / "Lib" / "site-packages")
     info = {
         "python": platform.python_version(),
         "packages": {name: d.version for name, d in dists.items()},

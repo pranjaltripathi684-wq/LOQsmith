@@ -33,8 +33,13 @@ def _report(text: str) -> None:
 try:
     from loqsmith.gui.app import main
 except ImportError as e:
-    hint = ("PySide6 is not installed. In the LOQsmith folder run:\n"
-            "  pip install -r requirements.txt\n\n" if "PySide6" in str(e) else "")
+    from loqsmith import package
+    hint = ""
+    if package.start_file():
+        hint = "LOQsmith's files are damaged. Run the LOQsmith installer again.\n\n"
+    elif "PySide6" in str(e):
+        hint = ("PySide6 is not installed. In the LOQsmith folder run:\n"
+                "  pip install -r requirements.txt\n\n")
     _report(hint + traceback.format_exc())
     sys.exit(1)
 

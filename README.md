@@ -4,7 +4,7 @@ Open-source, auditable hardware control for Lenovo LOQ laptops: a lightweight,
 transparent alternative to Lenovo Vantage and Legion Space, which Lenovo does not
 offer for LOQ Gen 9.
 
-**Status:** Windows prototype (v0.10.1). Developed and tested on a LOQ 15ARP9
+**Status:** Windows prototype (v0.11.0). Developed and tested on a LOQ 15ARP9
 (83JC, BIOS PQCN31WW, Ryzen 5 7235HS, RTX 3050 A Laptop GPU).
 
 ## Why another tool?
@@ -46,17 +46,17 @@ No ads, no account, no telemetry.
 | Game library: games from Steam, Epic Games, GOG and Ubisoft Connect plus your own, with Play and one-click game profiles | Built and tested (simulated launchers); first run on hardware pending |
 | Performance overlay: CPU/GPU temperature, clocks, GPU power and load, power mode; click-through, optional auto-show while a game runs | Working on hardware. Auto-show while a game runs: tested in simulation |
 | FPS counter in the overlay: frame rate, 1% low and a frame-time graph, measured by Intel's PresentMon without touching the game | Working on hardware: the service starts PresentMon when asked, returns live frame rates for a desktop program, and stops it about 10 s after the last request. Accuracy in a game, and Vulkan and OpenGL games, not checked yet |
-| Service runs its own protected copy of Python and checks its own folder permissions at startup | Working on hardware: runs from `C:\Program Files\LOQsmith\runtime`, and its own check reports only administrators can change it |
+| Service runs its own protected copy of Python and checks its own folder permissions at startup | Working on hardware: runs from its own folder in `C:\Program Files\LOQsmith`, and its own check reports only administrators can change it |
+| Setup program: installs, updates and removes LOQsmith without Python, and goes back to the old version if the new one does not start | Installing works on hardware: it took over from the script's installation in 37 seconds, the new service passed its checks, and the app runs without admin rights. Updating to a newer setup program, going back and removing: tested on a simulated PC with every step failing once, and rehearsed without administrator rights |
 
 The full firmware capability map for this model is in [docs/](docs/LOQ-15ARP9-83JC-PQCN31WW.md).
 
 ## Requirements
 
-- Windows 10/11 on a Lenovo LOQ. Windows blocks Lenovo's WMI classes, even reads, for
-  normal users, so you need an **admin terminal** once to install the service (or every
-  time, if you run LOQsmith without the service)
+- Windows 10 (1809 or later) or 11 on a Lenovo LOQ. Windows blocks Lenovo's WMI classes, even
+  reads, for normal users, so installing the service needs administrator rights once
 - Lenovo Energy Management and Gaming Feature drivers
-- Python 3.10+ and `pip install -r requirements.txt`
+- Only to run it from the source folder: Python 3.10+ and `pip install -r requirements.txt`
 
 ### Which laptops it can change
 
@@ -81,11 +81,43 @@ allowed to touch the firmware, and the **app**, which runs as a normal user. The
 accepts only a fixed list of typed operations, checks every value against the firmware's
 own limits, and logs every attempt with the program that asked for it.
 
-The service never runs code that a normal program could change: the installer gives it
-its **own copy of Python** (with pywin32 only) in `C:\Program Files\LOQsmith`, owned by
-Administrators. At every start the service checks the owner and permissions of its code,
-its Python and its data folder, and reports any weakness in its log; the installer shows
-the result. Details, and the known limitations, are in [docs/SECURITY.md](docs/SECURITY.md).
+The service never runs code that a normal program could change: it has its **own copy of
+Python** (with pywin32 only) in `C:\Program Files\LOQsmith`, owned by Administrators. At
+every start the service checks the owner and permissions of its code, its Python and its data
+folder, and reports any weakness in its log; the installer shows the result. Details, and the
+known limitations, are in [docs/SECURITY.md](docs/SECURITY.md).
+
+## Installing
+
+There are two ways. Both install the same service, and Windows asks for administrator rights
+once.
+
+### With the setup program
+
+It brings everything it needs, so the PC needs no Python. There is no public release yet:
+[build it](#building-the-setup-program), then start `LOQsmith-Setup-0.11.0.exe`. Windows
+warns that the publisher is unknown, because LOQsmith is not signed yet. If you did not build
+the file yourself, compare its SHA-256 with the published one first:
+
+```powershell
+Get-FileHash .\LOQsmith-Setup-0.11.0.exe
+```
+
+- **Updating**: start the newer setup program. Each version gets a folder of its own, so the
+  one in use is never written to. The new one is compared with its list of SHA-256 hashes and
+  tried out first; only then are the app and the service switched over. If the new service
+  does not answer, or cannot read the firmware although the old one could, the old version
+  comes back and is started again.
+- It also takes over from an installation made with the script below.
+- **Removing**: Settings > Apps > Installed apps. That resumes Lenovo Vantage if LOQsmith
+  paused it, and asks whether to delete your data too (history, saved original settings,
+  rules, game library). Your laptop keeps the settings it has at that moment: use **Restore
+  all** first if you want the original ones back.
+- The command-line tool is `C:\Program Files\LOQsmith\loqsmith.cmd`.
+
+### From the source folder
+
+For development, with your own Python:
 
 ```powershell
 # one-time, from a normal PowerShell in the LOQsmith folder: Windows shows its admin
@@ -95,6 +127,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install_service.ps1
 # then, as your normal user (also starts at login):
 .\loqsmith-tray
 ```
+
+`.\scripts\uninstall_service.ps1` removes it again. Neither script touches an installation
+made with the setup program.
 
 With the service installed, nothing in daily use needs admin: not the tray app, not the
 window and not the `loqsmith` command-line tool. Admin is only asked for when you
@@ -277,10 +312,30 @@ loqsmith/        the package: firmware access, tuning, safety, journal, rules, C
 loqsmith/gui/    tray app, quick panel, full window, games, rule editor, overlay, popups
 probe.py         standalone read-only capability probe
 tests/           offline tests against a simulated firmware (real capability tables)
-scripts/         PowerShell hardware test scripts (logs go to logs/)
+scripts/         script installer, builders, PowerShell hardware test scripts (logs go to logs/)
+installer/       the setup program's script, for Inno Setup
+package_bin/     start files and icon, used only inside a package
 tools/           gpu_stress.html - offline WebGL GPU load for power tests
 docs/            per-model firmware capability maps
 ```
+
+## Building the setup program
+
+```powershell
+python scripts\build_installer.py --list        # the six downloads, about 140 MB in all
+python scripts\build_installer.py --download    # fetch what is missing, then build
+python scripts\rehearse_installer.py            # try it in a temporary folder, without admin
+```
+
+The result is `LOQsmith-build\LOQsmith-Setup-<version>.exe` in your user folder, with its
+SHA-256 next to it. Building needs no administrator rights and installs nothing. Each download
+is an exact release, refused unless its size and SHA-256 match the values in the scripts.
+
+It first makes a folder with LOQsmith, its own Python, Qt and PresentMon
+(`scripts\build_package.py`), lets that folder's own Python check it, and lists the SHA-256 of
+every file in `package.json`. [Inno Setup](https://jrsoftware.org/isinfo.php) then turns it
+into one file. The tray app has run from this folder on the LOQ 15ARP9 and changed the power
+mode through the installed service.
 
 ## Tests
 
@@ -300,11 +355,16 @@ with Fn+Q.
 
 ## Third-party software
 
+The setup program is made with Inno Setup and contains Python, pywin32, PySide6 and Qt; their
+licences and sources are in the installed `licenses` folder. None of them is part of this
+repository.
+
 The FPS counter uses [PresentMon](https://github.com/GameTechDev/PresentMon) 2.6.1,
 copyright Intel Corporation, under the
 [MIT licence](https://github.com/GameTechDev/PresentMon/blob/main/LICENSE.txt). It is not
-part of this repository: the installer downloads the signed release from GitHub and keeps it
-only if its SHA-256 matches the one in `loqsmith/framerate.py`.
+part of this repository: the setup program contains the signed release from GitHub, and the
+script installer downloads it. Both use it only if its SHA-256 matches the one in
+`loqsmith/framerate.py`.
 
 ## License
 
