@@ -482,7 +482,11 @@ class Windows:  # pragma: no cover - needs Windows, and administrator rights for
         from win32com.shell import shell
 
         def known(name: str) -> Path:
-            return Path(shell.SHGetKnownFolderPath(getattr(shell, f"FOLDERID_{name}"), 0, 0))
+            # Not every folder has to exist: an administrator who never signs in, and only
+            # allows the installation, may have no Startup folder.
+            dont_verify = 0x4000
+            return Path(shell.SHGetKnownFolderPath(getattr(shell, f"FOLDERID_{name}"),
+                                                   dont_verify, 0))
         self.system32 = known("System")
         self.app = known("ProgramFilesX64") / "LOQsmith"
         self.state = known("ProgramData") / "LOQsmith"

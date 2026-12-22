@@ -290,6 +290,11 @@ def notices(pins, version: str) -> str:
 
 # ---- the package -------------------------------------------------------------------------
 
+def work_folder(text: str) -> Path:
+    """For --work. Never relative: the programs that get this path run in other folders."""
+    return Path(text).absolute()
+
+
 def read_manifest(folder: Path) -> dict:
     try:
         return package.read_manifest(folder)
@@ -307,13 +312,13 @@ def run_packaged(folder: Path, *args: str) -> None:
         raise SystemExit(f"The package failed: {' '.join(args)}\n{done.stdout}{done.stderr}")
 
 
-def compile_all(folder: Path, run=run_packaged) -> None:
+def compile_all(folder: Path, run=run_packaged,
+                parts=("runtime/Lib", "qt", "loqsmith")) -> None:
     """Prepare the .pyc files now: Program Files is read-only for the app, which would
     otherwise compile everything at every start. "checked-hash" makes Python compare each one
     with its .py file, so an edited .py is never ignored."""
     run(folder, "-m", "compileall", "-q", "-j", "0", "--invalidation-mode", "checked-hash",
-        "-s", str(folder), "-p", "LOQsmith",
-        str(folder / "runtime" / "Lib"), str(folder / "qt"), str(folder / "loqsmith"))
+        "-s", str(folder), "-p", "LOQsmith", *[str(folder / part) for part in parts])
 
 
 def check(folder: Path, run=run_packaged) -> None:
@@ -376,7 +381,8 @@ def main(argv=None) -> int:
     ap.add_argument("--download", action="store_true", help="fetch missing files, then build")
     ap.add_argument("--replace", action="store_true", help="replace an earlier build")
     ap.add_argument("--verify", type=Path, metavar="DIR", help="check a finished package")
-    ap.add_argument("--work", type=Path, default=WORK, help=f"work folder (default: {WORK})")
+    ap.add_argument("--work", type=work_folder, default=WORK,
+                    help=f"work folder (default: {WORK})")
     args = ap.parse_args(argv)
     downloads = args.work / "downloads"
     if args.verify:

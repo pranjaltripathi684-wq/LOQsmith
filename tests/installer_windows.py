@@ -3,7 +3,7 @@
 """Try the Windows side of loqsmith/installer.py on the real Windows. Run by
 tests/test_installer.py, each check in a process of its own:
 
-    python tests\\installer_windows.py folders|shortcuts|task|close_app|programs|state
+    python tests\\installer_windows.py folders|missing_folders|shortcuts|task|close_app|programs|state
 
 Only temp folders and throwaway names are used: the real LOQsmith, its scheduled task, its
 app and its data are never touched. Needs no administrator rights. Exit code 77: this PC
@@ -48,9 +48,32 @@ def folders(pc, tmp) -> None:
     assert pc.user_folders == (Path(os.environ["APPDATA"]) / "LOQsmith",
                                Path(os.environ["LOCALAPPDATA"]) / "LOQsmith"), pc.user_folders
     links = (pc.start_menu, pc.login, pc.old_login)
-    assert len({p.parent for p in links}) == 3 and all(p.parent.is_dir() for p in links), links
+    assert len({p.parent for p in links}) == 3, links
+    assert pc.start_menu.parent.is_dir() and pc.login.parent.is_dir(), links
     for tool in ("icacls.exe", "logman.exe"):
         assert (pc.system32 / tool).is_file(), tool
+
+
+def missing_folders(pc, tmp) -> None:
+    """Whoever allows the installation may be an administrator who never signs in, and has no
+    Startup folder. A folder that is missing on this PC takes its place."""
+    from win32com.shell import shell
+
+    def path(name, flags):
+        try:
+            return shell.SHGetKnownFolderPath(getattr(shell, name), flags, 0)
+        except pythoncom.com_error:
+            return None
+    dont_verify = 0x4000
+    missing = [n for n in dir(shell) if n.startswith("FOLDERID_")
+               and path(n, dont_verify) and not path(n, 0)]
+    if not missing:
+        print("every folder Windows knows is there")
+        sys.exit(77)
+    shell.FOLDERID_Startup = getattr(shell, missing[0])
+    pc = installer.Windows()
+    assert pc.old_login.parent == Path(path(missing[0], dont_verify)), pc.old_login
+    installer._put_file(pc.old_login, None)                      # going back deletes it
 
 
 def shortcuts(pc, tmp) -> None:
@@ -190,7 +213,8 @@ def state(pc, tmp) -> None:
 
 
 if __name__ == "__main__":
-    check = {f.__name__: f for f in (folders, shortcuts, task, close_app, programs, state)}[sys.argv[1]]
+    check = {f.__name__: f for f in (folders, missing_folders, shortcuts, task, close_app,
+                                   programs, state)}[sys.argv[1]]
     with tempfile.TemporaryDirectory(prefix="loqsmith-test-") as folder:
         check(installer.Windows(), Path(folder))
     print("OK")

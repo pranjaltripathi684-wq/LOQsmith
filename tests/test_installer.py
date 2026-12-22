@@ -741,6 +741,9 @@ class TestWindows(unittest.TestCase):
     def test_folders(self):
         self.check_real("folders")
 
+    def test_a_folder_that_does_not_exist(self):
+        self.check_real("missing_folders")
+
     def test_shortcuts(self):
         self.check_real("shortcuts")
 

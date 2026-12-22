@@ -7,12 +7,15 @@ everything else (validation, dispatch, journalling, error mapping) is the real c
 """
 import json
 import threading
+import types
 import unittest
+from unittest import mock
 
 import test_fans as tf  # stubs Windows modules, FanWmi/FanBase
 from loqsmith import fans, journal, power
 from loqsmith.comthread import ThreadConfined
 from loqsmith.ops import Hardware
+from loqsmith.service import __main__ as service_main
 from loqsmith.service import protocol
 from loqsmith.service.client import ServiceHardware
 from loqsmith.service.pipe import ClientBase
@@ -162,6 +165,49 @@ class TestServiceWatchdog(ServiceBase):
         self.assertEqual(self.wmi.mode, 2)
         self.assertIn("too hot", self.svc.state()["last_alert"][1])
         self.assertEqual(journal.tail(1)[0]["source"], "LOQsmith service watchdog")
+
+
+class TestWatchdogLog(unittest.TestCase):
+    """The loop runs every 2 seconds for as long as the PC is on: 43,200 times a day."""
+
+    def log_of(self, *rounds):
+        """What the service logs if the firmware answers like this, round after round."""
+        lines, answers = [], iter(rounds)
+
+        class Firmware:
+            @staticmethod
+            def watchdog_tick():
+                answer = next(answers)
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+        class EndOfTest(BaseException):
+            pass
+
+        def sleep(_seconds, left=[len(rounds)]):
+            left[0] -= 1
+            if not left[0]:
+                raise EndOfTest
+        log = types.SimpleNamespace(
+            **{level: lambda text, *a: lines.append(text % a) for level in ("info", "warning", "error")})
+        with mock.patch.object(service_main.time, "sleep", sleep), self.assertRaises(EndOfTest):
+            service_main._watchdog_loop(Firmware, log)
+        return lines
+
+    def test_the_same_error_is_logged_once(self):
+        missing = WmiError("no such class")              # a PC without Lenovo's firmware
+        self.assertEqual(self.log_of(*[missing] * 50), ["watchdog error: no such class"])
+
+    def test_another_error_and_the_end_of_it_are_logged(self):
+        self.assertEqual(
+            self.log_of(None, WmiError("a"), WmiError("a"), WmiError("b"), None, None, WmiError("b")),
+            ["watchdog error: a", "watchdog error: b", "the watchdog works again",
+             "watchdog error: b"])
+
+    def test_every_revert_is_logged(self):
+        self.assertEqual(self.log_of("too hot", None, "too hot"),
+                         ["watchdog reverted Custom mode: too hot"] * 2)
 
 
 class TestThreadConfinement(ServiceBase):

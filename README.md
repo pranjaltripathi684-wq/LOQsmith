@@ -4,7 +4,7 @@ Open-source, auditable hardware control for Lenovo LOQ laptops: a lightweight,
 transparent alternative to Lenovo Vantage and Legion Space, which Lenovo does not
 offer for LOQ Gen 9.
 
-**Status:** Windows prototype (v0.11.0). Developed and tested on a LOQ 15ARP9
+**Status:** Windows prototype (v0.12.0). Developed and tested on a LOQ 15ARP9
 (83JC, BIOS PQCN31WW, Ryzen 5 7235HS, RTX 3050 A Laptop GPU).
 
 ## Why another tool?
@@ -48,6 +48,7 @@ No ads, no account, no telemetry.
 | FPS counter in the overlay: frame rate, 1% low and a frame-time graph, measured by Intel's PresentMon without touching the game | Working on hardware: the service starts PresentMon when asked, returns live frame rates for a desktop program, and stops it about 10 s after the last request. Accuracy in a game, and Vulkan and OpenGL games, not checked yet |
 | Service runs its own protected copy of Python and checks its own folder permissions at startup | Working on hardware: runs from its own folder in `C:\Program Files\LOQsmith`, and its own check reports only administrators can change it |
 | Setup program: installs, updates and removes LOQsmith without Python, and goes back to the old version if the new one does not start | Installing works on hardware: it took over from the script's installation in 37 seconds, the new service passed its checks, and the app runs without admin rights. Updating to a newer setup program, going back and removing: tested on a simulated PC with every step failing once, and rehearsed without administrator rights |
+| Automatic builds: GitHub tests every change, builds the setup program, installs, updates and removes it on a machine used only once, and prepares a draft release | Built, and tried here as far as that goes without GitHub; first run on GitHub pending |
 
 The full firmware capability map for this model is in [docs/](docs/LOQ-15ARP9-83JC-PQCN31WW.md).
 
@@ -95,12 +96,12 @@ once.
 ### With the setup program
 
 It brings everything it needs, so the PC needs no Python. There is no public release yet:
-[build it](#building-the-setup-program), then start `LOQsmith-Setup-0.11.0.exe`. Windows
+[build it](#building-the-setup-program), then start `LOQsmith-Setup-0.12.0.exe`. Windows
 warns that the publisher is unknown, because LOQsmith is not signed yet. If you did not build
 the file yourself, compare its SHA-256 with the published one first:
 
 ```powershell
-Get-FileHash .\LOQsmith-Setup-0.11.0.exe
+Get-FileHash .\LOQsmith-Setup-0.12.0.exe
 ```
 
 - **Updating**: start the newer setup program. Each version gets a folder of its own, so the
@@ -114,6 +115,9 @@ Get-FileHash .\LOQsmith-Setup-0.11.0.exe
   rules, game library). Your laptop keeps the settings it has at that moment: use **Restore
   all** first if you want the original ones back.
 - The command-line tool is `C:\Program Files\LOQsmith\loqsmith.cmd`.
+- **Is everything as it should be?** From the source folder, `python scripts\try_installer.py`
+  compares every installed file with its SHA-256 and looks at the service, the shortcuts and
+  the entry in Windows' list of apps. It changes nothing and needs no administrator rights.
 
 ### From the source folder
 
@@ -336,6 +340,20 @@ It first makes a folder with LOQsmith, its own Python, Qt and PresentMon
 every file in `package.json`. [Inno Setup](https://jrsoftware.org/isinfo.php) then turns it
 into one file. The tray app has run from this folder on the LOQ 15ARP9 and changed the power
 mode through the installed service.
+
+### On GitHub
+
+For every push to `main` and every pull request, GitHub does the same on machines it deletes
+afterwards ([build.yml](.github/workflows/build.yml)): it runs every test, builds the setup program, and
+then uses it for real, as administrator: a first install, removing it, an update while the app
+is open, and an update whose service does not start, after which the version from before has to
+run again. These machines have no Lenovo firmware, so changing settings is only ever tested on
+the laptop.
+
+If all of that worked on `main`, the setup program and its SHA-256 go into a draft release, with
+the text of the version's commit message. Only the owner sees a draft, and only the owner can
+publish it, by hand. A version that is published is never changed again: the next release needs a
+new version number.
 
 ## Tests
 
