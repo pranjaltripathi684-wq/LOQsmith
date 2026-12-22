@@ -29,14 +29,21 @@ def _setup_logging() -> logging.Logger:
 
 def _watchdog_loop(hw, log) -> None:
     from .. import journal
+    error = None
     while True:
         try:
             with journal.attributed("LOQsmith service watchdog"):
                 msg = hw.watchdog_tick()
+            if error is not None:
+                error = None
+                log.info("the watchdog works again")
             if msg:
                 log.warning("watchdog reverted Custom mode: %s", msg)
         except Exception as e:  # noqa: BLE001 - the watchdog must keep running
-            log.error("watchdog error: %s", e)
+            # On a PC without Lenovo's firmware every round fails: log it once, not every 2 s.
+            if str(e) != error:
+                error = str(e)
+                log.error("watchdog error: %s", error)
         time.sleep(WATCHDOG_INTERVAL_S)
 
 

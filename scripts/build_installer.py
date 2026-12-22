@@ -67,8 +67,9 @@ def too_long(names, version: str) -> list[str]:
 
 
 def compile_setup(iscc: Path, package: Path, version: str, out: Path,
-                  rehearsal: Path | None = None, run=subprocess.run) -> Path:
-    """Turn a package into a setup program."""
+                  rehearsal: Path | None = None, compress: bool = True,
+                  run=subprocess.run) -> Path:
+    """Turn a package into a setup program. Without compression: quicker, four times as large."""
     long = too_long(file_list(package), version)
     if long:
         raise SystemExit("These paths would be too long once installed:\n  " + "\n  ".join(long))
@@ -76,6 +77,8 @@ def compile_setup(iscc: Path, package: Path, version: str, out: Path,
                f"--define=Tested={tested()}"]
     if rehearsal:
         command.append(f"--define=Rehearsal={rehearsal}")
+    if not compress:
+        command.append("--no-compression")
     command += [f"--output-dir={out.parent}", f"--output-filename={out.stem}", str(SCRIPT)]
     done = run(command, capture_output=True, text=True, errors="replace", timeout=900)
     if done.returncode or not out.is_file():
@@ -94,7 +97,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Build LOQsmith's setup program.")
     ap.add_argument("--list", action="store_true", help="show the downloads and stop")
     ap.add_argument("--download", action="store_true", help="fetch missing files, then build")
-    ap.add_argument("--work", type=Path, default=build_package.WORK,
+    ap.add_argument("--work", type=build_package.work_folder, default=build_package.WORK,
                     help=f"work folder (default: {build_package.WORK})")
     args = ap.parse_args(argv)
     downloads = args.work / "downloads"

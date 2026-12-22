@@ -124,7 +124,7 @@ class Rehearsal:
         log = self.top / "logs" / f"{len(list((self.top / 'logs').iterdir()))}.txt"
         done = subprocess.run([str(program), "/SILENT" if window else "/VERYSILENT",
                                "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={log}", *options],
-                              timeout=100)
+                              timeout=300)
         return done.returncode, log.read_text(encoding="utf-8-sig", errors="replace")
 
     def install(self, version="1.0.0", *options, window=False, folder=None) -> tuple[int, str]:
@@ -317,7 +317,7 @@ def main(argv=None) -> int:
     ap.add_argument("--package", action="store_true", help="also try it with the real package")
     ap.add_argument("--only", choices=[s.__name__ for s in (*SCENES, real_package)],
                     help="just this one")
-    ap.add_argument("--work", type=Path, default=build_package.WORK,
+    ap.add_argument("--work", type=build_package.work_folder, default=build_package.WORK,
                     help=f"work folder (default: {build_package.WORK})")
     args = ap.parse_args(argv)
     iscc = build_installer.compiler(args.work)

@@ -64,6 +64,7 @@ and what is not covered yet.
 | "Who changed my fans?" | Every write attempt (applied, refused or failed) journalled with the calling program's path, PID and user | `journal.attributed`, `service/pipe.describe_client` |
 | Custom mode overheats with no app open | Thermal watchdog runs inside the service, always | `service/__main__.py` |
 | A download that goes into the setup program is swapped or tampered with | Each one, the compiler (Inno Setup) included, is pinned by size and SHA-256 and checked before anything in it is unpacked or run, also if it was already downloaded. `package.json` lists the SHA-256 of every packaged file | `scripts/build_package.py`, `scripts/build_installer.py`, `tests/test_package.py` |
+| The published setup program contains something that is not in the source, or somebody else gets to change it | GitHub builds it from the public source, on a machine used only once. Only GitHub's own actions are used, each pinned to one commit, and every download that goes into the setup program is compared with a SHA-256 from the source. Pull requests may only read, and there are no secrets. Only the last step may write to the repository: it runs one script of ours with nothing installed, and that can only make a draft. The owner publishes it by hand | `.github/workflows/build.yml`, `scripts/draft_release.py`, `tests/test_workflow.py` |
 | One program ties up the service by connecting and staying silent, or by never reading its answer | Every wait on a client ends after 2 seconds; then it is disconnected and named in `service.log`. A client that is gone before the service looks no longer blocks the pipe (until 0.10.1 that stopped the service answering anyone until it was restarted) | `service/pipe.PipeServer`, `tests/test_pipe.py` |
 | One bad request crashes the service | All exceptions caught per request and returned as errors; the task restarts the service if it exits | `service/protocol.Dispatcher`, install script |
 
@@ -85,7 +86,10 @@ and what is not covered yet.
    firmware limits or the tested-laptop check, and is journalled.
 5. **No code signing yet.** Windows cannot tell who made the setup program: SmartScreen warns
    about it, and Smart App Control, where it is on, blocks it. Compare its SHA-256 with the
-   published one before you start it, because it gets administrator rights.
+   published one before you start it, because it gets administrator rights. Both come from the
+   same release on GitHub, so this finds a damaged or swapped download, but not a release made
+   by someone who got into the owner's GitHub account. GitHub and its build machines are trusted
+   too: they could change what they build.
 6. **A failed permission check is a warning, not a stop.** If the service finds files a
    normal user could change, it logs and reports it but keeps running, because stopping
    would also stop the thermal watchdog. The installer shows the warning in yellow.
@@ -156,7 +160,11 @@ Windows calls are tried in temp folders under throwaway names (`tests/installer_
 `tests/test_build_installer.py` checks the setup program's builder and what its script shares with
 the code. `scripts/rehearse_installer.py` runs the finished setup program itself, with a small
 stand-in for LOQsmith and without administrator rights: install, update, repair, failure, crash and
-removal. `tests/test_pipe.py` runs the pipe server on real Windows pipes with
+removal. `scripts/try_installer.py --trial` uses the real one as administrator, on GitHub's machines
+only; `tests/test_try_installer.py` checks that it notices each thing that can go wrong, and that it
+refuses to run on anybody's own PC. `tests/test_workflow.py` checks the rules of the automatic
+builds, and `tests/test_draft_release.py` that they cannot publish anything or touch a published
+version. `tests/test_pipe.py` runs the pipe server on real Windows pipes with
 throwaway names: silent clients, clients that never read, clients that leave at once,
 several at a time, large and oversized messages. The service's own pipe is exercised on
 real hardware by both installers, which run `service/check.py` with the service's own Python

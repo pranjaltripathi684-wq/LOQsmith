@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
+#
+# After every push to main, on machines that GitHub deletes afterwards: run the tests, build the
+# setup program, and install, update and remove it for real. If all of that works, and this
+# version has not been published yet, the setup program goes into a draft release. Only the
+# owner can publish it, by hand.
+#
+# tests/test_workflow.py checks the rules this file keeps: only GitHub's own actions, each
+# pinned to one commit; every other download is compared with a SHA-256 from this repository;
+# only the last job may change anything on GitHub, and it runs nothing but our own script.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# a newer push makes the run of the one before pointless
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install the libraries that LOQsmith ships
+        run: python -m pip install --require-hashes --no-deps -r tests/requirements.txt
+      - name: Run every test
+        run: python -m unittest discover -s tests -v
+
+  setup:
+    name: Setup program
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Build it
+        run: python scripts/build_installer.py --download --work out
+      - name: Rehearse everything that can happen, in a temporary folder
+        run: python scripts/rehearse_installer.py --package --work out
+      - name: Install pywin32 for the next step, from the files checked above
+        run: python -m pip install --no-index --find-links out/downloads pywin32
+      - name: Install, update and remove it for real
+        run: python scripts/try_installer.py --trial --work out
+      - name: Keep it for the draft release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup
+          path: |
+            out/LOQsmith-Setup-*.exe
+            out/LOQsmith-Setup-*.exe.sha256
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  draft:
+    name: Draft release
+    needs: [tests, setup]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the text of the release comes from the commit messages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: setup
+          path: out
+      - name: Make or update the draft
+        run: python3 scripts/draft_release.py out --commit "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

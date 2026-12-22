@@ -10,12 +10,14 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests"), str(ROOT / "scripts")]
 
 import test_fans  # noqa: E402,F401 - stubs the Windows-only modules
 import build_installer  # noqa: E402
+import build_package  # noqa: E402
 from loqsmith import installer, machine, package  # noqa: E402
 
 
@@ -85,10 +87,33 @@ class TestScript(unittest.TestCase):
             self.assertFalse(line.endswith("\\"), line)
 
 
+class TestWorkFolder(unittest.TestCase):
+    def test_a_relative_path(self):
+        # Inno Setup would look for it next to its script, and the package's Python inside it
+        class Seen(Exception):
+            pass
+
+        def look(*args):
+            raise Seen(args)
+        out = Path.cwd() / "out"
+        scripts = [build_installer, build_package]
+        if sys.platform == "win32":
+            import rehearse_installer
+            scripts.append(rehearse_installer)
+        for script in scripts:
+            with self.subTest(script.__name__), \
+                    mock.patch.object(build_installer, "compiler", look), \
+                    mock.patch.object(build_package, "collect", look), \
+                    self.assertRaises(Seen) as e:
+                script.main(["--work", "out"])
+            self.assertTrue({out, out / "downloads"} & set(e.exception.args[0][:2]),
+                            e.exception.args)
+
+
 class TestBuild(Base):
     def make_package(self) -> Path:
         folder = self.tmp / "package"
-        (folder / "loqsmith").mkdir(parents=True)
+        (folder / "loqsmith").mkdir(parents=True, exist_ok=True)
         (folder / "loqsmith" / "a.py").write_text("x")
         (folder / package.MANIFEST).write_text("{}")
         return folder
@@ -116,13 +141,16 @@ class TestBuild(Base):
         self.assertFalse(any("Rehearsal" in a for a in command))
         self.assertTrue(out.is_file())
 
+    def test_only_throwaway_setups_are_left_uncompressed(self):
+        self.compile()
+        self.compile(compress=False)
+        self.assertEqual(["--no-compression" in command for command in self.ran], [False, True])
+        self.assertEqual(self.ran[1][-1], str(build_installer.SCRIPT))
+
     def test_a_failed_build_is_no_build(self):
         for code, makes_it in ((2, True), (0, False)):
             with self.subTest(code), self.assertRaises(SystemExit) as e:
                 (self.tmp / "LOQsmith-Setup-1.2.3.exe").unlink(missing_ok=True)
-                if (self.tmp / "package").exists():
-                    import shutil
-                    shutil.rmtree(self.tmp / "package")
                 self.compile(code, makes_it)
             self.assertIn("line 12: oops", str(e.exception))
 
