@@ -2,9 +2,9 @@
 # Copyright (C) 2026 Pranjal Tripathi
 """LOQsmith service: the only part of LOQsmith that runs with admin rights.
 
-Started at boot as SYSTEM by the scheduled task that scripts/install_service.ps1
-creates. It owns the firmware connection, answers the app over a named pipe, and
-runs the Custom-mode thermal watchdog continuously, whether or not any app is open.
+Started at boot as SYSTEM by the scheduled task that the installer creates. It owns the
+firmware connection, answers the app over a named pipe, and runs the Custom-mode
+thermal watchdog continuously, whether or not any app is open.
 
     python -m loqsmith.service            (normally started by the scheduled task)
 """
@@ -59,7 +59,7 @@ def _report_runtime(log, runtime: dict) -> None:
     elif runtime["protected"] is False:
         for path, who in runtime["weak"].items():
             log.warning("%s: %s can be changed by %s, who could then run code as SYSTEM. "
-                        "Reinstall with scripts/install_service.ps1.", where, path, ", ".join(who))
+                        "Run the LOQsmith installer again.", where, path, ", ".join(who))
     else:
         log.warning("%s: could not check who can change the service's files: %s",
                     where, runtime["error"])

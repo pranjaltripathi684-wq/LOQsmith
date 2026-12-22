@@ -291,7 +291,7 @@ def stop_session() -> None:  # pragma: no cover - Windows only
 
 def problem_with(exe: Path = EXE, auditor=integrity.audit, sha256: str = SHA256):
     """None if PresentMon may be started, else (short reason, full sentence)."""
-    again = "Run scripts\\install_service.ps1 again to get it back."
+    again = "Run the LOQsmith installer again to get it back."
     try:
         with open(exe, "rb") as f:
             data = f.read(SIZE + 1)  # never read more than the real file has

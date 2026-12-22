@@ -42,22 +42,19 @@ import argparse
 import platform
 import sys
 import time
-from pathlib import Path
 
 if platform.system() != "Windows":
     sys.exit("LOQsmith currently runs on Windows only.")
 
 from loqsmith import (actions, automation, display, energy, fans, features,  # noqa: E402
-                      journal, power, safety, sysinfo, tuning, watchdog)
+                      journal, package, power, safety, sysinfo, tuning, watchdog)
 from loqsmith.wmi_client import WmiClient, WmiError  # noqa: E402
 
-REPO = Path(__file__).resolve().parents[1]
-INSTALL = "powershell -ExecutionPolicy Bypass -File .\\scripts\\install_service.ps1"
 NEEDS_SERVICE_OR_ADMIN = (
     "error: the LOQsmith service is not running. Without it LOQsmith needs an admin "
     "terminal, because Windows blocks Lenovo's firmware interface (even reading it) for "
     "normal users.\nInstall the service once and every command works from a normal "
-    f'terminal:\n  cd "{REPO}"\n  {INSTALL}')
+    f"terminal. {package.install_steps()}")
 DIRECT_ONLY = ("error: '{what}' reads the firmware directly, so it needs an admin terminal "
                "(the service only answers LOQsmith's own fixed list of requests).")
 VIA = {"lighting": "Lenovo's lighting interface",

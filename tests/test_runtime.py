@@ -3,10 +3,15 @@
 permission check (loqsmith/integrity.py) and the post-install check (service/check.py)."""
 import importlib.util
 import json
+import os
+import pickle
+import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path, PurePosixPath
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -130,6 +135,15 @@ class TestAudit(unittest.TestCase):
         self.assertTrue(all(p.exists() for p in paths))
 
 
+    def test_runtime_paths_include_pywin32s_cache(self):
+        # it runs code when it is read, so a cache in the temp folder must show up
+        with tempfile.TemporaryDirectory() as tmp:
+            pywin32 = types.ModuleType("win32com")
+            pywin32.__gen_path__ = tmp
+            with mock.patch.dict(sys.modules, {"win32com": pywin32}):
+                self.assertIn(Path(tmp).resolve(), integrity.runtime_paths())
+
+
 class FakeDist:
     def __init__(self, base: Path, files, version="312"):
         self._base, self.files, self.version = base, [PurePosixPath(f) for f in files], version
@@ -184,9 +198,18 @@ class TestBuildRuntime(unittest.TestCase):
             "Lib/site-packages/win32/lib/pywin32_bootstrap.py",
             "Lib/site-packages/pywin32_system32/pythoncom314.dll",
             "Lib/site-packages/pywin32-312.dist-info/RECORD",
+            "Lib/site-packages/win32com/gen_py/__init__.py",
+            "Lib/site-packages/win32com/gen_py/dicts.dat",
             "loqsmith-runtime.json"})
         self.assertEqual(info["packages"], {"pywin32": "312"})
-        self.assertEqual(info["files"], 13)
+        self.assertEqual(info["files"], 15)
+
+    def test_the_com_cache_is_there_and_empty(self):
+        # exactly what pywin32's gencache reads: a version number, then the known classes
+        out, _ = self.build()
+        cache = out / "Lib" / "site-packages" / "win32com" / "gen_py" / "dicts.dat"
+        with cache.open("rb") as f:
+            self.assertEqual([pickle.load(f), pickle.load(f), f.read()], [1, {}, b""])
 
     def test_records_where_it_came_from(self):
         out, _ = self.build()
@@ -217,6 +240,62 @@ class TestBuildRuntime(unittest.TestCase):
         self.dist.files = None
         with self.assertRaises(SystemExit):
             self.build()
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows only")
+class TestTempFolderCache(unittest.TestCase):
+    """With the real pywin32, in a process of its own: a file any program could put into the
+    temp folder must not run code in ours."""
+
+    PLANT = """
+import os, pickle, sys
+class Planted:
+    def __reduce__(self):
+        return os.mkdir, (sys.argv[2],)        # stands in for any code
+cache = os.path.join(sys.argv[1], "gen_py", "%d.%d" % sys.version_info[:2])
+os.makedirs(cache)
+with open(os.path.join(cache, "dicts.dat"), "wb") as f:
+    pickle.dump(1, f)
+    pickle.dump(Planted(), f)
+"""
+    # win32com as the builders leave it: __path__[0] is a copy with our cache inside
+    LOAD = """
+import sys, pywintypes, win32api, importlib.util, os
+folder = sys.argv[1] or os.path.dirname(importlib.util.find_spec("win32com").origin)
+spec = importlib.util.spec_from_file_location("win32com", os.path.join(
+    os.path.dirname(importlib.util.find_spec("win32com").origin), "__init__.py"),
+    submodule_search_locations=[folder, os.path.dirname(importlib.util.find_spec("win32com").origin)])
+sys.modules["win32com"] = module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+import win32com.client
+print(module.__gen_path__)
+"""
+
+    def run_python(self, code, *args, temp):
+        env = {**os.environ, "TEMP": str(temp), "TMP": str(temp)}
+        done = subprocess.run([sys.executable, "-B", "-c", code, *map(str, args)], env=env,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def load(self, folder):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "code ran"
+            self.run_python(self.PLANT, tmp, marker, temp=tmp)
+            where = self.run_python(self.LOAD, folder, temp=tmp)
+            return marker.exists(), where
+
+    def test_our_cache_wins_over_a_planted_one(self):
+        if subprocess.run([sys.executable, "-c", "import win32com"],
+                          capture_output=True).returncode:
+            self.skipTest("pywin32 is not installed")
+        self.assertTrue(self.load("")[0], "pywin32 no longer reads the temp folder: good, but "
+                        "then this test proves nothing")
+        with tempfile.TemporaryDirectory() as site:
+            build_runtime.empty_com_cache(Path(site))
+            ran, where = self.load(Path(site) / "win32com")
+        self.assertFalse(ran)
+        self.assertEqual(Path(where), Path(site) / "win32com" / "gen_py")
 
 
 class FakeClient:

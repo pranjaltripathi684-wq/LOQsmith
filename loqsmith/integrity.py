@@ -8,8 +8,9 @@ SYSTEM the next time the service starts. scripts/install_service.ps1 therefore p
 of it under C:\\Program Files\\LOQsmith, where only administrators can write.
 
 At startup the service checks the permissions (owner and ACL) of everything it loads
-code from: LOQsmith's folder, the interpreter and its DLL, and every folder on the
-import path, plus its state folder (journal, saved originals, fan-format record). The
+code from: LOQsmith's folder, the interpreter and its DLL, every folder on the import
+path and pywin32's cache, plus its state folder (journal, saved originals, fan-format
+record). The
 result goes into the service log and the `ping` answer, so a weak setup (for example,
 the service started from a per-user Python by hand) is visible instead of silent.
 """
@@ -104,7 +105,10 @@ def runtime_paths() -> list[Path]:
                   prefix / f"python{sys.version_info[0]}{sys.version_info[1]}.dll",
                   # pywin32's own DLLs load from here, not from the import path
                   prefix / "Lib" / "site-packages" / "pywin32_system32"]
-    candidates += [Path(p) for p in sys.path if p]
+    # its cache of COM classes too, which can run code when it is read. Unless it has a folder
+    # of its own (scripts/build_runtime.py makes one) pywin32 keeps it in the temp folder.
+    cache = getattr(sys.modules.get("win32com"), "__gen_path__", None)
+    candidates += [Path(p) for p in (*sys.path, cache) if p]
     out, seen = [], set()
     for p in candidates:
         try:

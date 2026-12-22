@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pranjal Tripathi
-"""Post-install check, run by scripts/install_service.ps1 with the service's own Python.
+"""Post-install check, run by both installers (scripts/install_service.ps1 and the setup
+program's installer.py) with the service's own Python.
 
 It answers three questions, in order: does the service answer, can it read the firmware,
 and can only administrators change the code and Python it runs? It also says whether the
@@ -9,12 +10,15 @@ FPS counter is ready.
 Exit codes: 0 all good, 1 no answer, 2 firmware read failed, 3 running, with a warning (not
 protected, or no FPS counter).
 """
+import os
 
 NO_ANSWER, FIRMWARE_FAILED, NOT_PROTECTED = 1, 2, 3
 WARNING = NOT_PROTECTED
 
 
-def run_check(client, out=print) -> int:
+def run_check(client, out=print, runtime=None) -> int:
+    """`runtime`: only accept the service that runs with the Python in this folder. During an
+    update, another version could still be the one that answers."""
     try:
         info = client.call("ping")
     except Exception as e:  # noqa: BLE001 - report any failure as "no answer"
@@ -23,6 +27,10 @@ def run_check(client, out=print) -> int:
     rt = info.get("runtime") or {}
     out(f"LOQsmith service {info.get('version')}, Python {rt.get('python', '?')} "
         f"at {rt.get('path', '?')}")
+    if runtime is not None and (os.path.normcase(str(rt.get("path")))
+                                != os.path.normcase(str(runtime))):
+        out(f"That is another version, not the one in {runtime}")
+        return NO_ANSWER
     try:
         st = client.call("state")
     except Exception as e:  # noqa: BLE001

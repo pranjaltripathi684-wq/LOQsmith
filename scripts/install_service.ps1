@@ -40,6 +40,12 @@ function Invoke-Native([scriptblock]$Block) {
     try { & $Block } finally { $ErrorActionPreference = $saved }
 }
 
+# The setup program keeps its versions here. This script would delete them, but leave their
+# entry in Windows' list of installed apps.
+if (Test-Path (Join-Path $env:ProgramFiles "LOQsmith\versions")) {
+    throw "LOQsmith was installed with its setup program. Update it with a newer setup program, or first uninstall it in Settings > Apps > Installed apps."
+}
+
 # Started from a normal PowerShell: ask Windows for admin rights (its usual Yes/No prompt)
 # and run this script again in a new admin window. This window waits for the result.
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()

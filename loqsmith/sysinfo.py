@@ -45,7 +45,7 @@ def on_ac() -> bool | None:
     return {0: False, 1: True}.get(status.ACLineStatus)
 
 
-def _processes() -> list[tuple[int, str]]:
+def processes() -> list[tuple[int, str]]:
     """(process ID, program name) of every running process. Names only: no handles are
     opened, so this works for a normal user and for elevated games alike."""
     if sys.platform != "win32":
@@ -81,9 +81,33 @@ def _processes() -> list[tuple[int, str]]:
     return found
 
 
+def program_path(pid: int) -> str | None:
+    """Full path of a running program; None if it has ended or may not be asked."""
+    if sys.platform != "win32":
+        return None
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32")
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                               ctypes.POINTER(wintypes.DWORD)]
+    k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = k32.OpenProcess(0x1000, False, pid)           # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buffer))
+        ok = k32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size))
+        return buffer.value if ok else None
+    finally:
+        k32.CloseHandle(handle)
+
+
 def running_exes() -> set[str]:
     """Lower-case program names of every running process."""
-    return {name.lower() for _, name in _processes()}
+    return {name.lower() for _, name in processes()}
 
 
 def foreground() -> tuple[int, str] | None:
@@ -100,7 +124,7 @@ def foreground() -> tuple[int, str] | None:
     pid = wintypes.DWORD()
     if not window or not u32.GetWindowThreadProcessId(window, ctypes.byref(pid)):
         return None                              # e.g. while windows are switching
-    name = next((n for p, n in _processes() if p == pid.value), None)
+    name = next((n for p, n in processes() if p == pid.value), None)
     return (pid.value, name) if name else None
 
 

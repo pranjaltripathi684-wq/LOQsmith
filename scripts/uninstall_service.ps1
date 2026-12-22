@@ -12,6 +12,10 @@ trap {
     exit 10
 }
 
+if (Test-Path (Join-Path $env:ProgramFiles "LOQsmith\versions")) {
+    throw "LOQsmith was installed with its setup program. Uninstall it in Settings > Apps > Installed apps."
+}
+
 # Started from a normal PowerShell: ask Windows for admin rights (its usual Yes/No prompt)
 # and run this script again in a new admin window. This window waits for the result.
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()

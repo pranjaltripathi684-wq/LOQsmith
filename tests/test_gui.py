@@ -5,8 +5,13 @@
 Skipped when PySide6 is not installed.
 """
 import os
+import subprocess
+import sys
 import time
+import types
 import unittest
+import uuid
+from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -14,7 +19,9 @@ import test_fans as tf  # noqa: E402  (stubs Windows modules, provides FanWmi/Fa
 
 try:
     from PySide6.QtCore import QMetaObject, Qt
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import QApplication
+    from loqsmith.gui import app as app_module
     from loqsmith.gui.app import TrayApp
     from loqsmith.gui.backend import Backend
     from loqsmith import fans, journal, machine, tuning
@@ -253,6 +260,64 @@ class TestMainWindow(TestTrayApp):
         self.win.close()
         self.assertFalse(self.win.isVisible())
         self.assertTrue(self.tray.thread.isRunning())
+
+
+@unittest.skipIf(QApplication is None, "PySide6 not installed")
+class TestMessagesToTheApp(unittest.TestCase):
+    """What a second start and the installer say to the running app, over a real pipe."""
+
+    def setUp(self):
+        self.app = QApplication.instance() or QApplication([])
+        self.name = f"LOQsmith-test-{uuid.uuid4().hex}"        # never the real app's
+        self.server = QLocalServer()
+        self.assertTrue(self.server.listen(self.name))
+        self.addCleanup(self.server.close)
+        self.done = []
+        tray = types.SimpleNamespace(quit=lambda: self.done.append("quit"),
+                                     open_panel=lambda: self.done.append("panel"))
+        self.server.newConnection.connect(lambda: app_module._answer(self.server, tray))
+        self.socks = []                                        # closing one takes its word back
+
+    def say(self, word: bytes) -> None:
+        sock = QLocalSocket()
+        self.socks.append(sock)
+        self.addCleanup(sock.abort)
+        sock.connectToServer(self.name)
+        self.assertTrue(sock.waitForConnected(1000))
+        sock.write(word)
+
+    def test_quit_and_show(self):
+        for word, action in ((b"quit", "quit"), (b"show", "panel")):
+            self.say(word)
+            self.assertTrue(wait_for(self.app, lambda: self.done), word)
+            self.assertEqual(self.done, [action])
+            self.done.clear()
+
+    def test_anything_else_is_ignored(self):
+        for word in (b"", b"quitnow", b"QUIT", b"\0" * 5000):
+            self.say(word)
+        wait_for(self.app, lambda: self.done, timeout=0.3)
+        self.assertEqual(self.done, [])
+        self.say(b"show")                                      # and it still listens
+        self.assertTrue(wait_for(self.app, lambda: self.done))
+        self.assertEqual(self.done, ["panel"])
+
+    def test_the_installer_knows_the_apps_pipe(self):
+        from loqsmith import installer
+        self.assertEqual(installer.APP_PIPE, "\\\\.\\pipe\\" + app_module.APP_ID)
+
+    def test_a_second_start_opens_the_panel_even_if_the_app_is_busy(self):
+        code = ("import sys; sys.path[:0] = sys.argv[2:]; import test_fans\n"
+                "from loqsmith.gui import app; app.APP_ID = sys.argv[1]\n"
+                "print('starting', flush=True); print(app._single_instance(None))")
+        tests = Path(__file__).resolve().parent
+        with subprocess.Popen([sys.executable, "-c", code, self.name, str(tests), str(tests.parent)],
+                              stdout=subprocess.PIPE, text=True) as second:
+            self.assertEqual(second.stdout.readline().strip(), "starting")
+            time.sleep(1)                                      # the running app is busy
+            self.assertTrue(wait_for(self.app, lambda: self.done))
+            self.assertEqual(self.done, ["panel"])
+            self.assertEqual(second.communicate(timeout=10)[0].strip(), "None")
 
 
 if __name__ == "__main__":

@@ -310,7 +310,10 @@ class TestPanelButtons(HardwareBase):
         self.assertTrue(self.panel.paused_row.isVisibleTo(self.panel))
         self.assertIn("Pause Lenovo Vantage ✓", self.panel.status.text())
         self.panel.mode_buttons["quiet"].click()                 # no longer refused
-        self.assertTrue(wait_for(self.app, lambda: self.wmi.mode == 1))
+        # buttons are off until the change has finished, not only until the firmware has it
+        self.assertTrue(wait_for(self.app, lambda: self.wmi.mode == 1
+                                 and self.tray.state.get("mode_name") == "quiet"
+                                 and self.panel.resume_btn.isEnabled()))
         self.panel.resume_btn.click()
         self.assertTrue(wait_for(self.app, lambda: not self.tray.state.get("vantage_paused")
                                  and self.tray.state.get("conflicts")))

@@ -6,6 +6,7 @@ Lets the tray app run as a normal user: it never touches the firmware itself.
 """
 import contextlib
 
+from .. import package
 from .pipe import ClientBase, PipeClient
 
 
@@ -26,7 +27,7 @@ def read_fps(hw, foreground) -> dict:
     except Exception as e:  # noqa: BLE001 - e.g. the service is restarting
         if "unknown operation" in str(e):        # a service from before the FPS counter
             return off("update the service", "The installed LOQsmith service is too old for "
-                       "the FPS counter. Run scripts\\install_service.ps1 again.")
+                       f"the FPS counter. {package.install_steps()}")
         return off("no answer", f"No frame rate: {e}")
 
 

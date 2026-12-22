@@ -15,7 +15,7 @@ from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from .. import __version__, journal, safety
+from .. import __version__, journal, package, safety
 from .backend import Backend
 from .icons import mode_icon
 from .osd import Osd
@@ -32,13 +32,12 @@ OVERLAY_MS = 1000       # performance overlay showing: refresh every second
 def _relaunch_as_admin() -> bool:
     """Ask Windows (UAC) to start this app again with admin rights."""
     import ctypes
-    root = Path(__file__).resolve().parents[2]
     exe = sys.executable
     pyw = Path(exe).with_name("pythonw.exe")
     if pyw.exists():
         exe = str(pyw)
-    rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, "-m loqsmith.gui",
-                                             str(root), 1)
+    rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, package.app_arguments(),
+                                             str(package.ROOT), 1)
     return rc > 32
 
 
@@ -357,13 +356,41 @@ def _connect_service():
         return None
 
 
+def _answer(server: QLocalServer, tray: TrayApp) -> None:
+    """Someone connected: a second start of LOQsmith says "show", and the installer says
+    "quit" before it replaces this version. Only this user and administrators can write to
+    the pipe (Qt leaves its permissions at Windows' default)."""
+    sock = server.nextPendingConnection()
+    if sock is None:
+        return
+
+    def read() -> None:
+        word = bytes(sock.readAll().data())
+        if word == b"quit":
+            tray.quit()
+        elif word == b"show":
+            tray.open_panel()
+    sock.readyRead.connect(read)
+    sock.disconnected.connect(sock.deleteLater)
+    if sock.bytesAvailable():
+        read()
+
+
+def _name_for_windows() -> None:
+    """Without this, Windows calls the app "Python" in its notifications and on the taskbar.
+    Only for an installed LOQsmith: the name belongs to its Start menu shortcut."""
+    if sys.platform == "win32" and package.start_file():
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(package.APP_ID)
+
+
 def _single_instance(app: QApplication) -> QLocalServer | None:
     """Return a server if we are the first instance; otherwise poke it and return None."""
     sock = QLocalSocket()
     sock.connectToServer(APP_ID)
     if sock.waitForConnected(300):
         sock.write(b"show")
-        sock.waitForBytesWritten(300)
+        sock.waitForBytesWritten(5000)      # until the app reads it, which it may be too busy for
         return None
     QLocalServer.removeServer(APP_ID)
     server = QLocalServer(app)
@@ -373,6 +400,7 @@ def _single_instance(app: QApplication) -> QLocalServer | None:
 
 def main(argv=None) -> int:
     argv = list(sys.argv if argv is None else argv)
+    _name_for_windows()
     app = QApplication(argv)
     app.setApplicationName("LOQsmith")
     app.setQuitOnLastWindowClosed(False)
@@ -388,9 +416,8 @@ def main(argv=None) -> int:
                 QMessageBox.Warning, "LOQsmith service is not running",
                 "LOQsmith normally runs as a normal user and asks its small background "
                 "service to change the hardware. That service isn't running.\n\n"
-                "To install it once, run this in PowerShell in the LOQsmith folder "
-                "(Windows asks for admin rights itself):\n"
-                "    powershell -ExecutionPolicy Bypass -File .\\scripts\\install_service.ps1\n\n"
+                "To install it (Windows asks for admin rights itself):\n"
+                f"{package.install_steps()}\n\n"
                 "Or restart LOQsmith as administrator to control the hardware directly.")
             yes = box.addButton("Restart as administrator", QMessageBox.AcceptRole)
             box.addButton("Quit", QMessageBox.RejectRole)
@@ -405,7 +432,7 @@ def main(argv=None) -> int:
 
     debug_panel = "--panel" in argv
     tray = TrayApp(app, Backend(hardware), use_tray=not debug_panel)
-    server.newConnection.connect(lambda: (server.nextPendingConnection(), tray.open_panel()))
+    server.newConnection.connect(lambda: _answer(server, tray))
     if debug_panel or tray.tray is None:
         tray.panel.setWindowFlags(Qt.Window)  # normal window instead of a popup
         tray.panel.setWindowTitle("LOQsmith")

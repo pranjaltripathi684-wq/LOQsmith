@@ -27,8 +27,10 @@ and what is not covered yet.
   even reads of Lenovo's WMI classes without admin.
 - The **service** is the only privileged part. It runs as SYSTEM, started at boot by
   a scheduled task, from `C:\Program Files\LOQsmith`, with **its own copy of Python**
-  in `C:\Program Files\LOQsmith\runtime`. The app keeps using your normal Python; that
-  is fine because the app never has more rights than you.
+  in the `runtime` folder there. The setup program puts each version into a folder of its
+  own, `versions\<version>`, and the app runs from there too, as a normal user. With the
+  script installer the app keeps using your normal Python; that is fine because the app
+  never has more rights than you.
 
 ## Defences
 
@@ -42,11 +44,15 @@ and what is not covered yet.
 | Remote access | Pipe created with `PIPE_REJECT_REMOTE_CLIENTS`; DACL grants nothing to network logons | `service/pipe.py` |
 | Another program squats the pipe name and impersonates the service | Pipe created with `FILE_FLAG_FIRST_PIPE_INSTANCE` and never closed between clients; the service refuses to start if the name is taken; the client refuses any pipe not owned by SYSTEM or Administrators | `service/pipe.py` |
 | Service impersonates the client | Client connects with `SECURITY_IDENTIFICATION` | `service/pipe.py` |
-| Code the service runs is modified by a normal program | Service code **and its own copy of Python** (interpreter, standard library, pywin32 only) built directly inside `Program Files`, so no normal program can touch the files even during the install; every file reset to inherit admin-only write and **owned by Administrators** (an owner can always rewrite permissions); run with `python -I` (no PYTHON* variables, no user site-packages, no current-directory imports) | `scripts/build_runtime.py`, `scripts/install_service.ps1`, `service_bin/run_service.py` |
-| A broken copy replaces a working service | The new install is built in `Program Files\LOQsmith.new` and must import everything the service needs, using only its own Python, before the old service is stopped; on any failure nothing changes | `scripts/install_service.ps1` |
+| Code the service runs is modified by a normal program | Service code **and its own copy of Python** (interpreter, standard library, pywin32 only) built directly inside `Program Files`, so no normal program can touch the files even during the install; every file reset to inherit admin-only write and **owned by Administrators** (an owner can always rewrite permissions); run with `python -I` (no PYTHON* variables, no user site-packages, no current-directory imports) | `installer.lock_down`, `scripts/build_runtime.py`, `scripts/install_service.ps1`, `service_bin/run_service.py` |
+| A file is planted where the service loads it by itself. pywin32 keeps a cache in the temp folder, for the service `C:\Windows\Temp\gen_py`, where any program may create files, and reading a manipulated one runs code. Found and proven with a harmless file in December 2026; LOQsmith up to 0.10.1 is affected if that folder is missing when the service starts | The service's Python brings its own, empty cache inside the protected folder, and pywin32 then never looks at the temp folder. The package check and the installer's test refuse a version whose cache is anywhere else, and the check at every start includes it | `scripts/build_runtime.py` `empty_com_cache`, `installer.self_test`, `integrity.runtime_paths`, `tests/test_runtime.py` |
+| A broken, changed or incomplete version replaces a working one | Setup program: the version in use is never written to. The new folder is first closed to normal users, then every file is compared with `package.json`, then its own Python loads everything the service needs. Only after that is the old service stopped. If the new one does not answer from its own folder within a minute, or cannot read the firmware although the old one could, the old task and shortcuts are put back and the old service is started again. The task always names a complete version, so a power cut does no harm. Script installer: the new copy is built in `Program Files\LOQsmith.new` and must pass the same import test before the old service is stopped | `installer.install`, `tests/test_installer.py`, `scripts/install_service.ps1` |
+| `C:\ProgramData\LOQsmith` is prepared by another program before the first install, as a folder it can write to or as a link to somewhere else | The setup program creates the folder with its final permissions in one step. One that exists already is only used if it is a real folder that nobody but administrators can change; otherwise setup stops and says so | `installer.Windows.prepare_state`, `tests/installer_windows.py` |
+| The uninstaller deletes something that is not LOQsmith's | Outside its own program folder it deletes a fixed list of file names, never follows a link, and deletes data only if the user says yes | `installer.delete_files`, `installer/loqsmith.iss` |
+| Another program tells the app to quit (the installer does, before an update) | The app's own pipe understands two words, `show` and `quit`, and only the same user and administrators can write to it. They could end the app anyway, and the service with its watchdog goes on | `gui/app.py` `_answer`, `tests/test_gui.py` |
 | The protection silently stops holding (manual start from a per-user Python, changed permissions, a folder on the import path that users can write) | At every start the service checks the owner and ACL of its code folder, interpreter, Python DLL, pywin32's DLL folder, **every folder on its import path** and its state folder; anything a non-admin could change is named in `service.log` and in `ping`, and the installer prints it in colour | `loqsmith/integrity.py`, `service/check.py` |
 | Journal or saved originals tampered with (e.g. a planted "fan format verified" file, or fake originals for restore to write back) | State in `C:\ProgramData\LOQsmith` with inheritance removed: SYSTEM/Administrators full control, Users read-only, owned by Administrators. Restore also re-validates saved fan tables | `scripts/install_service.ps1`, `fans.restore_table` |
-| Pausing Lenovo Vantage is abused to stop other services | The pause and resume operations take no arguments: they act only on the two service names fixed in `vantage.py`, and resume ignores any other name in the saved record. Resume only sets automatic, manual or disabled start types. The original settings are saved (admin-only folder) before anything changes; the uninstaller puts them back | `vantage.py`, `service/protocol.py`, `scripts/uninstall_service.ps1` |
+| Pausing Lenovo Vantage is abused to stop other services | The pause and resume operations take no arguments: they act only on the two service names fixed in `vantage.py`, and resume ignores any other name in the saved record. Resume only sets automatic, manual or disabled start types. The original settings are saved (admin-only folder) before anything changes; both uninstallers put them back | `vantage.py`, `service/protocol.py`, `installer.uninstall`, `scripts/uninstall_service.ps1` |
 | The service runs a third-party program as SYSTEM (PresentMon, for the FPS counter), which could be swapped or steered | One pinned release: the installer keeps the download only if its SHA-256 matches, and the service checks the SHA-256 again before **every** start, together with the owner and ACL of the file and its folder; if either fails it is not started. The command line is fixed in the code. The `fps` request carries a process ID and a program name, which only choose which measured result is returned and never reach PresentMon. Its output is treated as untrusted text (bounded lines, checked numbers, bounded memory). It runs only while someone asks, in a job object that ends it with the service, and none of its options that write files is used. Its tracing session is ended with Windows' own `logman.exe`, by full path with fixed arguments | `framerate.py`, `service/protocol.py`, `scripts/install_service.ps1`, `tests/test_framerate.py` |
 | A request to Lenovo's Energy Management driver does something unintended | Only the exact requests in `energy.allowed()` are ever sent: battery reads and the four documented charge-mode commands, Fn lock read/on/off, and keyboard-light reads and level writes built from the light's own capability value. Anything else is refused before it reaches the driver, and every write is read back | `energy.py`, `tests/test_devices.py` |
 | A lighting request changes something other than the keyboard light | The lighting interface is only used for lighting ID 0, only where Lenovo lists it with exactly one more level than the driver's top level (the same light), and only with state type 0 and a level already checked against the driver's range. Class, method and ID are fixed in the code; nothing about them comes from the caller. The driver reads the result back, and the driver alone is used if the interface does not change the light | `devices.lighting_ok`, `devices._put_keyboard` |
@@ -57,18 +63,16 @@ and what is not covered yet.
 | "Who changed my mode?" | Mode, battery-mode and keyboard-light changes LOQsmith did not make (Fn+Q, Fn+Space, Vantage) are journalled as `observed` by the always-on watchdog | `ops.Hardware._note_mode`, `_note_battery`, `_note_keyboard` |
 | "Who changed my fans?" | Every write attempt (applied, refused or failed) journalled with the calling program's path, PID and user | `journal.attributed`, `service/pipe.describe_client` |
 | Custom mode overheats with no app open | Thermal watchdog runs inside the service, always | `service/__main__.py` |
+| A download that goes into the setup program is swapped or tampered with | Each one, the compiler (Inno Setup) included, is pinned by size and SHA-256 and checked before anything in it is unpacked or run, also if it was already downloaded. `package.json` lists the SHA-256 of every packaged file | `scripts/build_package.py`, `scripts/build_installer.py`, `tests/test_package.py` |
 | One program ties up the service by connecting and staying silent, or by never reading its answer | Every wait on a client ends after 2 seconds; then it is disconnected and named in `service.log`. A client that is gone before the service looks no longer blocks the pipe (until 0.10.1 that stopped the service answering anyone until it was restarted) | `service/pipe.PipeServer`, `tests/test_pipe.py` |
 | One bad request crashes the service | All exceptions caught per request and returned as errors; the task restarts the service if it exits | `service/protocol.Dispatcher`, install script |
 
 ## Known limitations (honest list)
 
-1. **The service's Python is copied from yours at install time.** If something had
-   already tampered with your Python *before* you ran the installer, the copy carries
-   that over (trust on first install). Afterwards, security updates to Python or
-   pywin32 reach the service only when you run the installer again. Fixed in v0.5: the
-   service no longer runs your per-user Python from `%LOCALAPPDATA%`, which any program
-   running as you could modify to get code run as SYSTEM. A self-contained, signed
-   executable (Phase 5) would remove the copy step.
+1. **Security updates to Python and pywin32 reach the service only with a new install.**
+   The setup program brings the official releases, pinned by SHA-256, so an update means a
+   new LOQsmith version. The script installer copies *your* Python instead: if something had
+   already tampered with it before you ran the installer, the copy carries that over.
 2. **Any interactive user can request changes**, including pausing Lenovo Vantage's two
    services. The pipe allows all interactive users, as Vantage does. Changes stay within firmware limits and are journalled with the
    caller, but they are not blocked. A possible extension is an allowlist of client
@@ -79,8 +83,9 @@ and what is not covered yet.
    thermal watchdog runs on its own thread and is not affected.
 4. **`force` bypasses the conflict check** (Lenovo Vantage running). It never bypasses
    firmware limits or the tested-laptop check, and is journalled.
-5. **No code signing yet**, so Windows SmartScreen and Defender treat the scripts as
-   unknown.
+5. **No code signing yet.** Windows cannot tell who made the setup program: SmartScreen warns
+   about it, and Smart App Control, where it is on, blocks it. Compare its SHA-256 with the
+   published one before you start it, because it gets administrator rights.
 6. **A failed permission check is a warning, not a stop.** If the service finds files a
    normal user could change, it logs and reports it but keeps running, because stopping
    would also stop the thermal watchdog. The installer shows the warning in yellow.
@@ -90,7 +95,7 @@ and what is not covered yet.
    removed. Depending on Windows' default-owner policy, files it creates there can then
    end up owned by your account, which could unlock them. The service flags such files at
    startup, and running the installer again gives them back to Administrators.
-8. **The installers relaunch themselves for admin rights.** Started from a normal
+8. **The script installers relaunch themselves for admin rights.** Started from a normal
    PowerShell, `install_service.ps1` and `uninstall_service.ps1` ask Windows (the usual
    UAC prompt) to run the same file again as administrator, with `-ExecutionPolicy
    Bypass` for that one process. They run whatever is in your LOQsmith folder, exactly
@@ -142,8 +147,17 @@ dispatcher, caller attribution in the journal, error mapping, and the service
 watchdog. `tests/test_gui.py` runs every tray-app test a second time through the
 service protocol. `tests/test_machine.py` checks that on an untested laptop or
 BIOS every writing operation is refused and logged, forced or not, and that nothing reaches
-the simulated firmware. `tests/test_pipe.py` runs the pipe server on real Windows pipes with
+the simulated firmware. `tests/test_package.py` checks the package builder: changed, short, endless or
+redirected downloads are refused, archives cannot write outside the package, and PySide6 stays
+out of the service's Python. `tests/test_installer.py` installs, updates and removes LOQsmith on a
+simulated PC while every step fails once, fails always, fails together with a second one, or is
+the last before a power cut, and checks that a complete version is always left in use; the real
+Windows calls are tried in temp folders under throwaway names (`tests/installer_windows.py`).
+`tests/test_build_installer.py` checks the setup program's builder and what its script shares with
+the code. `scripts/rehearse_installer.py` runs the finished setup program itself, with a small
+stand-in for LOQsmith and without administrator rights: install, update, repair, failure, crash and
+removal. `tests/test_pipe.py` runs the pipe server on real Windows pipes with
 throwaway names: silent clients, clients that never read, clients that leave at once,
 several at a time, large and oversized messages. The service's own pipe is exercised on
-real hardware by `scripts/install_service.ps1`, which runs `service/check.py` with the
-service's own Python after installing: ping, a firmware read, and the permission verdict.
+real hardware by both installers, which run `service/check.py` with the service's own Python
+after installing: ping, a firmware read, and the permission verdict.
