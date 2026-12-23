@@ -5,11 +5,14 @@
 These use real Windows pipes with a throwaway name (never the service's own pipe, and no
 hardware), so they are skipped where pywin32 is missing. Timeouts are shortened.
 """
+import contextlib
 import json
 import threading
 import time
 import unittest
 import uuid
+import weakref
+from unittest import mock
 
 import test_tuning  # noqa: F401  (stubs Windows modules where they are missing)
 from loqsmith.service import pipe, protocol
@@ -21,7 +24,8 @@ try:
 except ImportError:  # pragma: no cover
     win32pipe = None
 
-SHORT_MS = 300
+SHORT_MS = 300        # only for tests in which the service has to lose patience
+LONG_MS = 10_000      # for all others: a slow computer must not fail them
 
 
 class Client(pipe.PipeClient):
@@ -41,7 +45,7 @@ class TestPipeServer(unittest.TestCase):
         self.reply = b'{"ok":true,"result":"fine"}'
         self.requests = []
         self.server = pipe.PipeServer(self.handle, name=self.name, log=self.logs.append)
-        self.server.request_timeout_ms = self.server.reply_timeout_ms = SHORT_MS
+        self.server.request_timeout_ms = self.server.reply_timeout_ms = LONG_MS
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.wait(lambda: self.logs)                      # "listening on ..."
 
@@ -89,8 +93,10 @@ class TestPipeServer(unittest.TestCase):
             self.assertEqual(self.ask(), "fine")
         self.assertEqual(json.loads(self.requests[0][0])["op"], "ping")
         self.assertIn("python", self.requests[0][1].lower())     # caller is identified
+        self.assertFalse([line for line in self.logs if "failed" in line], self.logs)
 
     def test_a_silent_program_cannot_block_the_service(self):
+        self.server.request_timeout_ms = SHORT_MS
         h = self.connect()
         self.addCleanup(win32file.CloseHandle, h)
         self.assertEqual(self.ask(), "fine")
@@ -98,6 +104,7 @@ class TestPipeServer(unittest.TestCase):
                             for line in self.logs), self.logs)
 
     def test_a_program_that_never_reads_its_answer_cannot_block_the_service(self):
+        self.server.reply_timeout_ms = SHORT_MS
         for size in (10, 40 * pipe.BUFFER // 10):          # fits the buffer, and does not
             with self.subTest(size=size):
                 self.reply = b"x" * size
@@ -160,7 +167,6 @@ class TestPipeServer(unittest.TestCase):
         self.assertEqual(answers, ["fine"] * 100)
 
     def test_busy_and_missing_services_are_told_apart(self):
-        self.server.request_timeout_ms = 3000
         h = self.connect()
         with self.assertRaisesRegex(pipe.ServiceUnavailable, "busy"):
             Client(self.name, timeout_ms=100).call("ping")
@@ -171,7 +177,6 @@ class TestPipeServer(unittest.TestCase):
     def test_a_busy_service_does_run(self):
         """`loqsmith status` said it was not running, and how to install it (Dec 2026)."""
         self.assertFalse(pipe.service_available(Client(self.name + "-none", timeout_ms=100)))
-        self.server.request_timeout_ms = 3000
         h = self.connect()                                 # only this program is served now
         self.assertTrue(pipe.service_available(Client(self.name, timeout_ms=100)))
         win32file.CloseHandle(h)
@@ -181,15 +186,69 @@ class TestPipeServer(unittest.TestCase):
         self.reply = json.dumps({"ok": True, "result": big}).encode()
         self.assertEqual(self.ask(), big)
 
-    def test_oversized_request_is_refused_and_the_next_one_works(self):
+    def answer_to(self, *messages):
+        """What a program gets that sends all this, and does not read at once."""
         h = self.connect()
-        win32pipe.SetNamedPipeHandleState(h, win32pipe.PIPE_READMODE_MESSAGE, None, None)
-        win32file.WriteFile(h, b"x" * (protocol.MAX_MESSAGE * 2 + 5))
-        answer = json.loads(win32file.ReadFile(h, pipe.BUFFER)[1])
-        win32file.CloseHandle(h)
-        self.assertEqual(answer["error"]["kind"], "invalid")
+        try:
+            win32pipe.SetNamedPipeHandleState(h, win32pipe.PIPE_READMODE_MESSAGE, None, None)
+            for message in messages:
+                win32file.WriteFile(h, message)
+            time.sleep(0.1)
+            return json.loads(win32file.ReadFile(h, pipe.BUFFER)[1])
+        finally:
+            win32file.CloseHandle(h)
+
+    def test_oversized_request_is_refused_and_the_next_one_works(self):
+        # The service took what it had not read for the end of the connection, and cut it
+        # before the refusal was read: now and then, when the program was slower (Dec 2026).
+        for size in (protocol.MAX_MESSAGE * 2 + 5, protocol.MAX_MESSAGE * 20):
+            with self.subTest(size=size):
+                answer = self.answer_to(b"x" * size)
+                self.assertEqual(answer["error"]["kind"], "invalid")
         self.assertEqual(self.requests, [])
         self.assertEqual(self.ask(), "fine")
+
+    def test_a_buffer_is_kept_as_long_as_windows_may_write_into_it(self):
+        """One was given back while a read was still waiting. What a program sent next was then
+        written into memory that already held something else: a hole, with a service that runs
+        as SYSTEM (found Dec 2026, open since 0.10.1)."""
+        buffers, allocate = [], win32file.AllocateReadBuffer
+
+        def noted(size):
+            buf = allocate(size)
+            buffers.append(weakref.ref(buf))
+            return buf
+        with mock.patch.object(win32file, "AllocateReadBuffer", noted):
+            h = self.connect()
+            win32file.WriteFile(h, b"{}")
+            win32file.ReadFile(h, pipe.BUFFER)
+            self.wait(lambda: len(buffers) == 2)           # the request, then the wait for its end
+            time.sleep(0.05)
+            waiting = buffers[1]() is not None
+            win32file.CloseHandle(h)
+        self.assertTrue(waiting, "the buffer was given back too early")
+        self.assertEqual(self.ask(), "fine")
+
+    def test_only_the_first_of_two_messages_counts(self):
+        self.assertEqual(self.answer_to(b"{}", b"{}"), json.loads(self.reply))
+        self.assertEqual(self.ask(), "fine")
+        self.assertEqual(len(self.requests), 2)            # one for each connection
+
+    def test_a_program_that_never_stops_sending_cannot_block_the_service(self):
+        self.server.reply_timeout_ms = SHORT_MS
+        h, end = self.connect(), time.monotonic() + 6
+
+        def send():                                        # so many that one is always waiting
+            with contextlib.suppress(pywintypes.error):    # until it is disconnected
+                while time.monotonic() < end:
+                    win32file.WriteFile(h, b"{}")
+        sender = threading.Thread(target=send, daemon=True)
+        sender.start()
+        self.wait(lambda: self.requests)
+        self.assertEqual(self.ask(), "fine")
+        self.assertTrue(any("in time" in line for line in self.logs), self.logs)
+        sender.join(5)
+        win32file.CloseHandle(h)
 
     def test_the_name_cannot_be_shared(self):
         with self.assertRaises(pywintypes.error):

@@ -493,7 +493,7 @@ class TestOverlay(td.HardwareBase):
             tray.timer.stop()
             tray.overlay.hide()
             tray.thread.quit()
-            tray.thread.wait(2000)
+            tray.thread.wait(30000)
 
 
 class TestCommandLine(tc.CliBase):

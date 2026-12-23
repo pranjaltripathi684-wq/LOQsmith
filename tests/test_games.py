@@ -43,7 +43,7 @@ class TestGames(td.HardwareBase):
     def tearDown(self):
         self.tray.timer.stop()
         self.tray.thread.quit()
-        self.tray.thread.wait(2000)
+        self.tray.thread.wait(30000)
         self.tray.overlay.hide()
         if self.tray.window is not None:
             self.tray.window.close()

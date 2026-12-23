@@ -268,7 +268,7 @@ except ImportError:  # pragma: no cover
     QApplication = None
 
 
-def wait_for(app, cond, timeout=5.0):
+def wait_for(app, cond, timeout=30.0):      # only a hanging test needs that long
     end = time.time() + timeout
     while time.time() < end:
         app.processEvents()
@@ -294,7 +294,7 @@ class TestPanelButtons(HardwareBase):
         self.tray.timer.stop()
         self.tray.rules_timer.stop()
         self.tray.thread.quit()
-        self.tray.thread.wait(2000)
+        self.tray.thread.wait(30000)
         self.panel.close()
         super().tearDown()
 
