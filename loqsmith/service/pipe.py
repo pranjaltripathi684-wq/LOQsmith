@@ -16,7 +16,10 @@ Security properties:
   * Every wait on a client has a time limit. There is one pipe instance, so without it a
     program that connected and then sent nothing, or never read its answer, would keep
     every other program (and the tray app) waiting for as long as it liked.
+  * Memory that Windows writes into is kept until the read has ended (see _read), so what a
+    program sends can never land anywhere else in the service.
 """
+import contextlib
 import json
 import time
 
@@ -258,45 +261,48 @@ class PipeServer:
             return False
         return True
 
-    def _read_request(self, h) -> bytes:
+    def _read(self, h, deadline: float) -> tuple[bytes, bool]:
+        """The next piece of a message, and whether more of it follows. The only place that
+        reads: until the read has ended, Windows writes into the buffer, so it must not be
+        given back earlier. A program could otherwise change this service's memory."""
         import pywintypes
         import win32file
+        ov, buf = self._overlapped(), win32file.AllocateReadBuffer(BUFFER)
+        win32file.ReadFile(h, buf, ov)
+        try:
+            n = self._finish(h, ov, max(0, int((deadline - time.monotonic()) * 1000)))
+        except pywintypes.error as e:
+            if e.winerror != ERROR_MORE_DATA:
+                raise
+            return bytes(buf), True                        # a full buffer, message goes on
+        return bytes(buf[:n]), False
+
+    def _read_request(self, h) -> bytes:
         deadline = time.monotonic() + self.request_timeout_ms / 1000
-        chunks, total = [], 0
-        while True:
-            ov = self._overlapped()
-            buf = win32file.AllocateReadBuffer(BUFFER)
-            win32file.ReadFile(h, buf, ov)
-            left = max(0, int((deadline - time.monotonic()) * 1000))
-            more = False
-            try:
-                n = self._finish(h, ov, left)
-            except pywintypes.error as e:
-                if e.winerror != ERROR_MORE_DATA:
-                    raise
-                n, more = BUFFER, True                     # a full buffer, message goes on
-            chunks.append(bytes(buf[:n]))
-            total += n
+        chunks, total, more = [], 0, True
+        while more:
+            chunk, more = self._read(h, deadline)
+            chunks.append(chunk)
+            total += len(chunk)
             if total > protocol.MAX_MESSAGE:
                 raise protocol.ProtocolError("invalid", "message too large")
-            if not more:
-                return b"".join(chunks)
+        return b"".join(chunks)
 
     def _send_reply(self, h, reply: bytes) -> None:
         """Send the answer and wait until the client has it: disconnecting throws away
         whatever it has not read. FlushFileBuffers would wait too, but without a limit, so
-        wait for the client to close its end instead, which it does right after reading."""
+        wait for the client to close its end instead, which it does right after reading.
+        Anything else it sends, like the rest of a request that was too large, is dropped."""
         import pywintypes
         import win32file
         ov = self._overlapped()
         win32file.WriteFile(h, reply, ov)
         self._finish(h, ov, self.reply_timeout_ms)
-        ov = self._overlapped()
-        try:
-            win32file.ReadFile(h, win32file.AllocateReadBuffer(1), ov)
-            self._finish(h, ov, self.reply_timeout_ms)
-        except pywintypes.error:
-            pass                                           # closed: it has the answer
+        deadline = time.monotonic() + self.reply_timeout_ms / 1000
+        with contextlib.suppress(pywintypes.error):        # closed: it has the answer
+            while time.monotonic() < deadline:
+                self._read(h, deadline)
+            raise ClientTooSlow()
 
     # ---- serving -----------------------------------------------------------------------
 
