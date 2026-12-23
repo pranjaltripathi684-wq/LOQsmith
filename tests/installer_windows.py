@@ -175,13 +175,21 @@ def programs(pc, tmp) -> None:
                 order.append(step)
                 return real(*a)
             setattr(pc, step, noted)
+        ended = []
+
+        def end(pid, path, real=pc._end):
+            real(pid, path)
+            ended.extend(p.poll() is not None for p in running.values() if p.pid == pid)
+        pc._end = end
         pc.stop_service(pc.app, but=new)
         # without that right, Windows may not even tell where the service's program is
         assert order[:2] == ["_may_end_services", "_programs"], order
-        time.sleep(0.2)
+        # Windows forgets a program's path a moment before it has ended and let go of its files
+        assert ended == [True], "still there"
         assert [n for n, p in running.items() if p.poll() is None] == ["uninstaller", "new"]
         assert commands[0][1:] == ("stop", "LOQsmith_FPS", "-ets"), commands
         pc.stop_service(new)
+        assert ended == [True, True], "still there"
         assert [n for n, p in running.items() if p.poll() is None] == ["uninstaller"]
     finally:
         for p in running.values():

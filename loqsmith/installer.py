@@ -654,14 +654,18 @@ class Windows:  # pragma: no cover - needs Windows, and administrator rights for
 
     @staticmethod
     def _end(pid: int, path: str) -> None:
-        """End one program, unless its number belongs to another program by now."""
+        """End one program, unless its number belongs to another program by now. Then wait for
+        it: Windows forgets its path a moment before it has ended and let go of its files."""
         import pywintypes
         import win32api
+        import win32event
         import win32process
         try:
-            process = win32api.OpenProcess(0x1 | 0x1000, False, pid)   # terminate, query
+            # terminate, query, wait for it
+            process = win32api.OpenProcess(0x1 | 0x1000 | 0x00100000, False, pid)
             if sysinfo.program_path(pid) == path:
                 win32process.TerminateProcess(process, 1)
+                win32event.WaitForSingleObject(process, 5000)
         except pywintypes.error:
             pass                                                 # ended by itself, or see below
 
