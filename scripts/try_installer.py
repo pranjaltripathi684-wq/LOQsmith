@@ -44,6 +44,7 @@ EARLIER, BROKEN = "0.0.1", "99.0.0"             # versions that only exist for t
 MAIN_FOLDER = [installer.COMMAND, "unins000.dat", "unins000.exe", installer.VERSIONS]
 HISTORY = ("journal.jsonl", "service.log")      # LOQsmith only ever adds to these
 RUN_S, APP_S = 400, 60
+NORMAL = 8                  # priority of ordinary programs; a scheduled task gets 6 unless it asks
 TASK_NS = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
 
 NOTHING = {"versions": [], "files": [], "main folder": [], "command": None, "service": None,
@@ -107,7 +108,7 @@ def complete(pc, folder: Path) -> dict:
         "versions": [folder.name], "files": [], "main folder": MAIN_FOLDER,
         "command": installer.command_file(folder),
         "service": {"version": version, "runs from": folder / "runtime", "protected": True,
-                    "FPS counter": True},
+                    "FPS counter": True, "priority": NORMAL},
         "task": {"runs": str(python), "as": "S-1-5-18"},
         "Start menu": python, "at sign-in": python,
         "list of apps": {"DisplayName": "LOQsmith", "DisplayVersion": version,
@@ -284,15 +285,25 @@ class RealPC(installer.Windows):  # pragma: no cover - needs Windows, the trial 
         return done.returncode, _read(self.logs[-1])
 
     def service(self) -> dict | None:
+        import win32com.client
+        import win32pipe
         from loqsmith.service import pipe
+
+        class Client(pipe.PipeClient):
+            def _check_owner(self, handle):
+                super()._check_owner(handle)
+                self.pid = win32pipe.GetNamedPipeServerProcessId(handle)
+        client = Client()
         try:
-            info = pipe.PipeClient().call("ping")
+            info = client.call("ping")
         except Exception:  # noqa: BLE001 - whatever the reason, it does not answer
             return None
+        process = win32com.client.GetObject(f"winmgmts:Win32_Process.Handle='{client.pid}'")
         runtime, fps = info.get("runtime") or {}, info.get("fps") or {}
         return {"version": info.get("version"), "runs from": Path(str(runtime.get("path"))),
                 "protected": runtime.get("protected") or runtime.get("weak") or runtime.get("error"),
-                "FPS counter": fps.get("ready") or fps.get("detail")}
+                "FPS counter": fps.get("ready") or fps.get("detail"),
+                "priority": process.Priority}
 
     def entry(self) -> dict | None:
         import winreg

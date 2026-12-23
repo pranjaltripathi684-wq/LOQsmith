@@ -49,6 +49,10 @@ class ServiceUnavailable(RuntimeError):
     pass
 
 
+class ServiceBusy(ServiceUnavailable):
+    """The service runs, but did not get to this request in time."""
+
+
 class ClientTooSlow(RuntimeError):
     """A client did not send its request, or read its answer, in time."""
 
@@ -113,7 +117,7 @@ class PipeClient(ClientBase):
             left = int((deadline - time.monotonic()) * 1000)
             try:
                 if left <= 0:
-                    raise ServiceUnavailable("the LOQsmith service is busy; try again")
+                    raise ServiceBusy("the LOQsmith service is busy; try again")
                 # Free again is not enough: another program may connect first, so try again.
                 win32pipe.WaitNamedPipe(self.name, left)
             except pywintypes.error as e:
@@ -144,8 +148,11 @@ class PipeClient(ClientBase):
 
 
 def service_available(client: ClientBase | None = None) -> bool:
+    """Is it there? A busy service is: calling it missing would send people to install it."""
     try:
         (client or PipeClient()).call("ping")
+        return True
+    except ServiceBusy:
         return True
     except Exception:  # noqa: BLE001
         return False

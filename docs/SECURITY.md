@@ -81,7 +81,11 @@ and what is not covered yet.
 3. **A local program can still slow the service down.** One that connects again and again
    can take up to a few seconds of every turn, so the app may wait or say the service is
    busy. It cannot block it for good (fixed in 0.10.1), and it gains no rights. The
-   thermal watchdog runs on its own thread and is not affected.
+   thermal watchdog runs on its own thread and is not affected. One that keeps every
+   processor busy slows the service down like any other program. Up to 0.11 it could hold up
+   its answers for minutes and nearly stop the watchdog (one round in 30 seconds instead of
+   12), because Windows runs scheduled tasks below normal priority unless told otherwise
+   (fixed in 0.12).
 4. **`force` bypasses the conflict check** (Lenovo Vantage running). It never bypasses
    firmware limits or the tested-laptop check, and is journalled.
 5. **No code signing yet.** Windows cannot tell who made the setup program: SmartScreen warns

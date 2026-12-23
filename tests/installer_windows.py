@@ -106,6 +106,12 @@ def task(pc, tmp) -> None:
         raise AssertionError("Windows did not look at the definition")
     assert pc.task() is None
     pc.delete_task()                                             # nothing there: no error
+    scheduler = win32com.client.Dispatch("Schedule.Service")
+    scheduler.Connect()
+    definition = scheduler.NewTask(0)
+    assert definition.Settings.Priority == 7                     # below normal
+    definition.XmlText = xml
+    assert definition.Settings.Priority == 4, definition.Settings.Priority
 
 
 APP = """

@@ -630,12 +630,19 @@ class TestTexts(unittest.TestCase):
         self.assertEqual((value("Interval"), value("Count")), ("PT1M", "999"))
         self.assertIsNotNone(root.find(f".//{NS}BootTrigger"))
 
+    def test_the_service_gets_as_much_processor_time_as_other_programs(self):
+        """Windows gives a scheduled task less unless it asks. While other programs kept every
+        processor busy, the service then hardly ran: no answers for minutes, a late watchdog."""
+        root = ET.fromstring(installer.task_xml(Path("x")).split("?>", 1)[1])
+        self.assertEqual(root.findtext(f".//{NS}Priority"), "4")
+
     def test_same_task_as_the_script_installer(self):
         script = (ROOT / "scripts" / "install_service.ps1").read_text(encoding="utf-8")
         for text in (f'-Description "{installer.DESCRIPTION}"', f'$task  = "{installer.TASK}"',
                      "-AtStartup", '-UserId "SYSTEM"', "-RunLevel Highest",
                      "-AllowStartIfOnBatteries", "-DontStopIfGoingOnBatteries",
-                     "([TimeSpan]::Zero)", "-RestartCount 999", "-MultipleInstances IgnoreNew"):
+                     "([TimeSpan]::Zero)", "-RestartCount 999", "-MultipleInstances IgnoreNew",
+                     "-Priority 4"):
             self.assertIn(text, script)
         for name in installer.SCRIPT_LAYOUT[:3]:
             self.assertIn(name, script)

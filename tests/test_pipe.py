@@ -168,6 +168,14 @@ class TestPipeServer(unittest.TestCase):
         with self.assertRaisesRegex(pipe.ServiceUnavailable, "not running"):
             Client(self.name + "-none").call("ping")
 
+    def test_a_busy_service_does_run(self):
+        """`loqsmith status` said it was not running, and how to install it (Dec 2026)."""
+        self.assertFalse(pipe.service_available(Client(self.name + "-none", timeout_ms=100)))
+        self.server.request_timeout_ms = 3000
+        h = self.connect()                                 # only this program is served now
+        self.assertTrue(pipe.service_available(Client(self.name, timeout_ms=100)))
+        win32file.CloseHandle(h)
+
     def test_large_answers_arrive_whole(self):
         big = "y" * (5 * pipe.BUFFER)
         self.reply = json.dumps({"ok": True, "result": big}).encode()
