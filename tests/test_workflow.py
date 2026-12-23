@@ -36,14 +36,18 @@ class TestWorkflow(unittest.TestCase):
     def test_only_githubs_own_actions_each_pinned_to_one_commit(self):
         uses = re.findall(r"uses: *(.*)", self.text)
         self.assertGreaterEqual(len(uses), 6)
+        pins = {}
         for action in uses:
-            self.assertRegex(action, r"^actions/[a-z-]+@[0-9a-f]{40} +# v\d+\.\d+\.\d+$")
-        self.assertEqual(len({a.split("@")[0] for a in uses}), len(set(uses)), "two versions of one")
+            self.assertRegex(action, r"^actions/[a-z-]+(/[a-z]+)?@[0-9a-f]{40} +# v\d+\.\d+\.\d+$")
+            path, pin = action.split("@")
+            pins.setdefault(path.split("/")[1], set()).add(pin)
+        self.assertEqual([name for name, found in pins.items() if len(found) > 1], [],
+                         "two versions of one")
 
     def test_only_the_last_job_may_change_anything_on_github(self):
         self.assertIn("\npermissions:\n  contents: read\n", self.head)
         self.assertEqual(self.text.count("permissions:"), 2)
-        self.assertEqual(self.text.count(": write"), 1)
+        self.assertEqual(len(re.findall(r": write(?!-only)", self.text)), 1)
         draft = self.jobs["draft"]
         self.assertIn("    permissions:\n      contents: write\n", draft)
         self.assertIn("needs: [tests, setup]", draft)
@@ -67,7 +71,7 @@ class TestWorkflow(unittest.TestCase):
         for command in self.commands:
             self.assertNotIn("${{", command)
         self.assertEqual(sorted(set(re.findall(r"\$\{\{ *(.*?) *\}\}", self.text))),
-                         ["github.ref", "github.repository", "github.token"])
+                         ["github.ref", "github.repository", "github.run_id", "github.token"])
 
     def test_the_token_is_not_left_on_the_disk(self):
         self.assertEqual(self.text.count("actions/checkout@"),
@@ -86,10 +90,29 @@ class TestWorkflow(unittest.TestCase):
         # Python cannot print every character into GitHub's log on Windows unless told so
         self.assertIn("    env:\n      PYTHONIOENCODING: utf-8\n", self.jobs["setup"])
 
-    def test_files_are_not_kept_for_long(self):
-        # a private repository has room for about 15 setup programs
-        self.assertEqual(self.text.count("upload-artifact@"), 1)
-        self.assertLessEqual(int(re.search(r"retention-days: (\d+)", self.text)[1]), 7)
+    def test_the_draft_gets_the_files_of_its_own_run_or_stops(self):
+        # They wait in this repository's own cache. Room for artifacts is shared by all private
+        # repositories of the account, and others had filled it at the first run (23 Dec 2026).
+        self.assertNotIn("-artifact@", self.text)
+        options = r"uses: actions/cache/%s@.*\n {8}with:\n((?: {10}.*\n)+)"
+        saved = re.search(options % "save", self.jobs["setup"])[1]
+        restored = re.search(options % "restore", self.jobs["draft"])[1]
+        # GitHub only warns when it cannot save them, so the draft has to notice
+        stop = "          fail-on-cache-miss: true\n"
+        self.assertIn(stop, restored)
+        # it finds them only if everything else is the same in both places
+        self.assertEqual(restored.replace(stop, ""), saved)
+        self.assertIn("          key: setup-${{ github.run_id }}\n", saved)
+        self.assertIn("          enableCrossOsArchive: true\n", saved)      # Windows to Linux
+        for file in ("LOQsmith-Setup-*.exe", "LOQsmith-Setup-*.exe.sha256"):
+            self.assertIn(f"            out/{file}\n", saved)
+
+    def test_no_other_job_can_put_a_file_there_first(self):
+        # what is saved first under a name stays
+        self.assertIn("\ncache-mode: none\n", self.head)
+        self.assertEqual(self.text.count("cache-mode:"), 3)
+        self.assertIn("    cache-mode: write-only\n", self.jobs["setup"])
+        self.assertIn("    cache-mode: read\n", self.jobs["draft"])
 
     def test_every_script_and_option_exists(self):
         scripts = [c for c in self.commands if "scripts/" in c]
@@ -104,7 +127,7 @@ class TestWorkflow(unittest.TestCase):
     def test_the_setup_program_is_tried_before_it_is_kept(self):
         job = self.jobs["setup"]
         order = [job.index(x) for x in ("build_installer.py", "rehearse_installer.py",
-                                        "try_installer.py", "upload-artifact@")]
+                                        "try_installer.py", "actions/cache/save@")]
         self.assertEqual(order, sorted(order))
 
 
