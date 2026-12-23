@@ -20,6 +20,9 @@ on:
 permissions:
   contents: read
 
+# only the setup job may put a file into the cache, and only the draft job may take it out
+cache-mode: none
+
 # a newer push makes the run of the one before pointless
 concurrency:
   group: build-${{ github.ref }}
@@ -49,6 +52,7 @@ jobs:
     name: Setup program
     runs-on: windows-2025
     timeout-minutes: 45
+    cache-mode: write-only
     env:
       PYTHONIOENCODING: utf-8
     steps:
@@ -66,16 +70,15 @@ jobs:
         run: python -m pip install --no-index --find-links out/downloads pywin32
       - name: Install, update and remove it for real
         run: python scripts/try_installer.py --trial --work out
+      # not as an artifact: room for those is shared by all private repositories of the account
       - name: Keep it for the draft release
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: setup
           path: |
             out/LOQsmith-Setup-*.exe
             out/LOQsmith-Setup-*.exe.sha256
-          if-no-files-found: error
-          retention-days: 3
-          compression-level: 0
+          key: setup-${{ github.run_id }}
+          enableCrossOsArchive: true
 
   draft:
     name: Draft release
@@ -83,6 +86,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    cache-mode: read
     permissions:
       contents: write
     steps:
@@ -90,10 +94,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # the text of the release comes from the commit messages
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Get the setup program that was just tried
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: setup
-          path: out
+          path: |
+            out/LOQsmith-Setup-*.exe
+            out/LOQsmith-Setup-*.exe.sha256
+          key: setup-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
       - name: Make or update the draft
         run: python3 scripts/draft_release.py out --commit "$GITHUB_SHA"
         env:
