@@ -143,7 +143,10 @@ def _voice(say):
 
 def task_xml(folder: Path) -> str:
     """The scheduled task: the service as SYSTEM, at every start of Windows, on battery too,
-    without a time limit, and started again if it ends. Same as install_service.ps1's."""
+    without a time limit, and started again if it ends. Same as install_service.ps1's.
+
+    Priority 4 is normal. Unless told, Windows gives a task 7, below normal: whenever other
+    programs keep every processor busy, the service would hardly run, nor would its watchdog."""
     def text(value) -> str:
         return escape(str(value), {'"': "&quot;"})
     return f"""<?xml version="1.0" encoding="UTF-16"?>
@@ -163,6 +166,7 @@ def task_xml(folder: Path) -> str:
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>4</Priority>
     <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
     <Enabled>true</Enabled>
   </Settings>

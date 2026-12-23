@@ -208,9 +208,10 @@ $pyw       = Join-Path $dest "runtime\pythonw.exe"
 $action    = New-ScheduledTaskAction -Execute $pyw -Argument "-I `"$dest\run_service.py`"" -WorkingDirectory $dest
 $trigger   = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+# Priority 4 is normal. Without it a task gets 7, below normal, and hardly runs on a busy PC.
 $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
-    -MultipleInstances IgnoreNew
+    -MultipleInstances IgnoreNew -Priority 4
 Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Principal $principal `
     -Settings $settings -Description "LOQsmith hardware service (the only part of LOQsmith with admin rights)" -Force | Out-Null
 Start-ScheduledTask -TaskName $task

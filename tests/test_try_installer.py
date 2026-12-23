@@ -55,7 +55,7 @@ class PC(ti.PC):
         except RuntimeError:
             return None
         return {"version": info["version"], "runs from": Path(info["runtime"]["path"]),
-                "protected": True, "FPS counter": True, **self.answer}
+                "protected": True, "FPS counter": True, "priority": 8, **self.answer}
 
     def entry(self):
         return self.listed
@@ -140,6 +140,9 @@ class TestTrial(Base):
     def test_a_missing_fps_counter(self):
         self.notices("FPS counter", "0.12.0.exe",
                      lambda: self.pc.answer.update({"FPS counter": False}))
+
+    def test_a_service_that_has_to_wait_for_other_programs(self):
+        self.notices("priority", "0.12.0.exe", lambda: self.pc.answer.update(priority=6))
 
     def test_a_task_that_starts_something_else(self):
         def change():
