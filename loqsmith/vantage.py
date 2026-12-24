@@ -49,11 +49,6 @@ def _load() -> dict | None:
     return data if isinstance(data, dict) and isinstance(data.get("services"), dict) else None
 
 
-def _save(data: dict) -> None:
-    journal.STATE_DIR.mkdir(parents=True, exist_ok=True)
-    _record_path().write_text(json.dumps(data, indent=2), encoding="utf-8")
-
-
 def is_paused() -> bool:
     return _load() is not None
 
@@ -96,7 +91,8 @@ def pause(ctl) -> list[dict]:
         rec["services"].setdefault(name, {"start": info["start"],
                                           "delayed": bool(info.get("delayed")),
                                           "running": bool(info["running"])})
-    _save(rec)  # before changing anything, so whatever happens next can be undone
+    # before changing anything, so whatever happens next can be undone
+    journal.write_json(_record_path(), rec)
     entries = []
     for name, info in present.items():
         if info["start"] == DISABLED and not info["running"]:

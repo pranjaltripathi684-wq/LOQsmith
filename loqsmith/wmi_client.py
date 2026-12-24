@@ -26,14 +26,33 @@ def com_init() -> None:
 
 
 class WmiClient:
+    """One connection to Windows' WMI service. If that service restarts, the connection is dead
+    for good, so after a failure the next call makes a new one (about 5 ms). The call that failed
+    is never repeated here: the firmware may have carried it out."""
+
     def __init__(self, namespace: str = "root\\WMI"):
         self._owner = threading.get_ident()
+        self._namespace = namespace
         com_init()
-        loc = win32com.client.Dispatch("WbemScripting.SWbemLocator")
+        self._connect()
+
+    def _connect(self) -> None:
         try:
-            self.svc = loc.ConnectServer(".", namespace)
+            loc = win32com.client.Dispatch("WbemScripting.SWbemLocator")
+            self.svc = loc.ConnectServer(".", self._namespace)
         except Exception as e:  # noqa: BLE001
-            raise WmiError(f"cannot open {namespace}: {e}") from e
+            raise WmiError(f"cannot open {self._namespace}: {e}") from e
+        self._watchers = {}
+
+    def _connection(self):
+        self._check_thread()
+        if self.svc is None:
+            self._connect()
+        return self.svc
+
+    def _failed(self, message: str) -> WmiError:
+        self.svc = None                 # the next call makes a new connection
+        return WmiError(message)
 
     def _check_thread(self) -> None:
         # COM objects belong to the thread that created them; using them elsewhere
@@ -43,28 +62,32 @@ class WmiClient:
                            "thread than the one that created it")
 
     def has_class(self, cls: str) -> bool:
-        self._check_thread()
+        svc = self._connection()
         try:
-            self.svc.Get(cls)
+            svc.Get(cls)
             return True
         except Exception:  # noqa: BLE001
+            self.svc = None
             return False
 
     def _instance(self, cls: str):
-        self._check_thread()
+        svc = self._connection()
         try:
-            insts = list(self.svc.InstancesOf(cls))
+            insts = list(svc.InstancesOf(cls))
         except Exception as e:  # noqa: BLE001
-            raise WmiError(f"{cls}: cannot list instances ({e}). Is the Lenovo "
-                           "Gaming Feature / Energy Management driver installed?") from e
+            raise self._failed(f"{cls}: cannot list instances ({e}). Is the Lenovo "
+                               "Gaming Feature / Energy Management driver installed?") from e
         if not insts:
             raise WmiError(f"{cls}: no instance found")
         return insts[0]
 
     def in_params(self, cls: str, method: str) -> list[str]:
-        self._check_thread()
-        ip = self.svc.Get(cls).Methods_(method).InParameters
-        return [p.Name for p in ip.Properties_] if ip is not None else []
+        svc = self._connection()
+        try:
+            ip = svc.Get(cls).Methods_(method).InParameters
+            return [p.Name for p in ip.Properties_] if ip is not None else []
+        except Exception as e:  # noqa: BLE001
+            raise self._failed(f"{cls}.{method}: cannot read its inputs ({e})") from e
 
     def call(self, cls: str, method: str, **inputs) -> dict:
         inst = self._instance(cls)
@@ -80,35 +103,33 @@ class WmiClient:
             msg = str(e)
             if "denied" in msg.lower() or "0x80041003" in msg:
                 msg += "  (try an admin terminal)"
-            raise WmiError(f"{cls}.{method} failed: {msg}") from e
+            raise self._failed(f"{cls}.{method} failed: {msg}") from e
         if out is None:
             return {}
         return {p.Name: p.Value for p in out.Properties_}
 
     def instances(self, cls: str) -> list[dict]:
-        self._check_thread()
+        svc = self._connection()
         rows = []
         try:
-            for o in self.svc.InstancesOf(cls):
+            for o in svc.InstancesOf(cls):
                 rows.append({p.Name: p.Value for p in o.Properties_})
         except Exception as e:  # noqa: BLE001
             msg = str(e)
             if "denied" in msg.lower() or "0x80041003" in msg or "-2147217405" in msg:
-                raise WmiError(f"{cls}: access denied. Run this from an admin terminal.") from e
-            raise WmiError(f"{cls}: cannot read instances ({msg})") from e
+                raise self._failed(f"{cls}: access denied. Run this from an admin terminal.") from e
+            raise self._failed(f"{cls}: cannot read instances ({msg})") from e
         return rows
 
     def next_event(self, cls: str, timeout_ms: int):
         """Block until one event of `cls` arrives; returns its properties or None."""
-        self._check_thread()
-        if not hasattr(self, "_watchers"):
-            self._watchers = {}
-        if cls not in self._watchers:
-            self._watchers[cls] = self.svc.ExecNotificationQuery(f"SELECT * FROM {cls}")
+        svc = self._connection()
         try:
+            if cls not in self._watchers:
+                self._watchers[cls] = svc.ExecNotificationQuery(f"SELECT * FROM {cls}")
             ev = self._watchers[cls].NextEvent(timeout_ms)
         except Exception as e:  # noqa: BLE001
             if "0x80043001" in str(e) or "timed out" in str(e).lower():
                 return None
-            raise WmiError(f"event wait on {cls} failed: {e}") from e
+            raise self._failed(f"event wait on {cls} failed: {e}") from e
         return {p.Name: p.Value for p in ev.Properties_}

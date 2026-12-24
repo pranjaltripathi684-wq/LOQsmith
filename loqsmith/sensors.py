@@ -8,7 +8,6 @@ Note: on this BIOS the GameZone fan-speed getters return 0, so fan RPM
 needs another source (to do).
 Polling nvidia-smi can keep the dGPU awake, which costs battery.
 """
-import shutil
 import subprocess
 import sys
 
@@ -16,6 +15,7 @@ import sys
 # pops up a console window for a moment.
 _NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 
+from . import integrity
 from .wmi_client import WmiClient, WmiError
 
 GZ = "LENOVO_GAMEZONE_DATA"
@@ -30,8 +30,17 @@ def _get(wmi: WmiClient, method: str):
         return None
 
 
+def _nvidia_smi() -> str | None:
+    """NVIDIA's own tool, where its driver puts it. Never searched for: the service runs it as
+    SYSTEM, and any program that can write to a folder on the PATH could put its own there."""
+    if sys.platform != "win32":
+        return None
+    exe = integrity.system32() / "nvidia-smi.exe"
+    return str(exe) if exe.is_file() else None
+
+
 def nvidia() -> dict | None:
-    exe = shutil.which("nvidia-smi")
+    exe = _nvidia_smi()
     if not exe:
         return None
     try:

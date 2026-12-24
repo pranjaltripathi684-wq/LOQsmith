@@ -367,10 +367,10 @@ class Library:
         self.overlay_auto = data.get("overlay_auto") is True
 
     def save(self) -> None:
-        from .automation import _write_json
-        _write_json(self.path, {"version": 1, "scanned": self.scanned,
-                                "overlay_auto": self.overlay_auto, "manual": self.manual,
-                                "hidden": sorted(self.hidden), "games": self.games})
+        from .journal import write_json
+        write_json(self.path, {"version": 1, "scanned": self.scanned,
+                               "overlay_auto": self.overlay_auto, "manual": self.manual,
+                               "hidden": sorted(self.hidden), "games": self.games})
 
     def scan(self) -> list[dict]:
         games, self.problems = [], []

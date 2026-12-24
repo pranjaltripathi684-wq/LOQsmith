@@ -12,6 +12,7 @@ LOQ 15ARP9 (BIOS PQCN31WW) with probe_daily.py, and every write is read back.
 Battery: 0x03/0x05 turn conservation on/off, 0x07/0x08 turn rapid charge on/off. Each
 mode first turns the other one off, so the two are never on together.
 """
+import contextlib
 import struct
 
 DEVICE = r"\\.\EnergyDrv"
@@ -114,7 +115,13 @@ class EnergyDriver:
                 DEVICE, 0x0001 | 0x0002,                 # FILE_READ_DATA | FILE_WRITE_DATA
                 win32file.FILE_SHARE_READ | win32file.FILE_SHARE_WRITE, None,
                 win32file.OPEN_EXISTING, win32file.FILE_ATTRIBUTE_NORMAL, None)
-        return _ioctl(self._handle, code, value)  # pragma: no cover
+        try:
+            return _ioctl(self._handle, code, value)
+        except Exception:
+            # Windows can replace the driver while LOQsmith runs: open it again next time
+            with contextlib.suppress(Exception):
+                self.close()
+            raise
 
     def send(self, code: int, value: int) -> int:
         if not allowed(code, value, self.kb_capability):

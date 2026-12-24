@@ -5,6 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from loqsmith import automation as au
 from loqsmith import sysinfo
@@ -245,6 +246,13 @@ class TestStore(unittest.TestCase):
         self.assertEqual(engine.rules, [])
         self.assertIn("could not be read", problems[0])
         self.assertEqual(self.store.rules_path.read_text(), "{not json")   # not overwritten
+
+    def test_rules_are_on_the_disk_before_they_replace_the_old_ones(self):
+        steps = []
+        with mock.patch("os.fsync", lambda _fd: steps.append("content")), \
+                mock.patch("os.replace", lambda *_: steps.append("name")):
+            au.save_rules(self.store.rules_path, [])
+        self.assertEqual(steps, ["content", "name"])
 
     def test_state_round_trip(self):
         engine, _ = self.store.load()

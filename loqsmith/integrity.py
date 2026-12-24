@@ -13,6 +13,9 @@ path and pywin32's cache, plus its state folder (journal, saved originals, fan-f
 record). The
 result goes into the service log and the `ping` answer, so a weak setup (for example,
 the service started from a per-user Python by hand) is visible instead of silent.
+
+Programs of Windows and its drivers are started from system32() by their full path. They are
+never looked for by name: a folder on the PC's PATH may be open to any program.
 """
 import platform
 import sys
@@ -42,6 +45,19 @@ KNOWN = {
     "S-1-5-32-545": "Users",
     "S-1-5-32-547": "Power Users",
 }
+
+
+def system32() -> Path:  # pragma: no cover - Windows only
+    """Windows' own program folder. Asked from Windows: environment variables can be changed."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
+    k32.GetSystemDirectoryW.restype = wintypes.UINT
+    buf = ctypes.create_unicode_buffer(260)
+    if not k32.GetSystemDirectoryW(buf, len(buf)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return Path(buf.value)
 
 
 def weak_principals(aces, owner: str | None = None) -> list[str]:

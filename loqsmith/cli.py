@@ -148,8 +148,12 @@ def cmd_status(s: Session, _args):
     print(f"Conflicts  : {', '.join(conflicts) if conflicts else 'none'}")
     if st.get("vantage_paused"):
         print("Vantage    : paused by LOQsmith (loqsmith vantage resume)")
-    snap = safety.load_snapshot()
-    print(f"Snapshot   : {snap['taken'] + ' ' + str(snap['values']) if snap else 'not taken yet'}")
+    try:
+        snap = safety.load_snapshot()
+        saved = f"{snap.get('taken')} {snap['values']}" if snap else "not taken yet"
+    except safety.OriginalsDamaged:
+        saved = "damaged, so  loqsmith restore  cannot use it"
+    print(f"Snapshot   : {saved}")
 
 
 def cmd_features(s: Session, _args):
@@ -602,6 +606,7 @@ def main(argv=None, session: Session | None = None):
     journal.use_shared_state_if_installed()
     try:
         HANDLERS[args.cmd](session or Session(), args)
+        journal.flush()             # without the service, nobody would try again later
     except (WmiError, RuntimeError, ValueError, OSError) as e:
         sys.exit(f"error: {e}")
 

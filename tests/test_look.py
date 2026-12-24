@@ -1074,6 +1074,9 @@ class TestPages(WindowBase):
           "readback": "disabled, stopped", "status": "applied"},
          ("Lenovo Vantage", "Automatic, running → Disabled, stopped", "Applied",
           "System Interface Foundation Service (ImControllerService)")),
+        ({"action": "originals_lost", "target": "original settings", "old": "saved",
+          "requested": "damaged", "status": "failed", "error": "The file is kept as x"},
+         ("Original settings", "Saved → Damaged", "Failed", "The file is kept as x")),
         ({"action": "something_new", "target": "thing", "requested": 7, "status": "strange"},
          ("Thing", "7", "strange", "")),
         ({}, ("", "None", "Failed", ""))]

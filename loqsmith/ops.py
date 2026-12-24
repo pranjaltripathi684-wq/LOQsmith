@@ -84,11 +84,12 @@ class Hardware:
         return self._support
 
     def panel_ids(self) -> list:
-        if self._panel_ids is None:
+        """Until this is known, the app takes the main screen for the built-in one."""
+        if not self._panel_ids:
             try:
                 self._panel_ids = display.internal_panel_ids(self._w())
-            except Exception:  # noqa: BLE001 - the app falls back to the primary display
-                self._panel_ids = []
+            except Exception:  # noqa: BLE001 - asked again next time
+                return []
         return self._panel_ids
 
     def battery(self) -> dict | None:
@@ -120,10 +121,12 @@ class Hardware:
     @contextlib.contextmanager
     def _writing(self, action: str, requested=None):
         """Every write: refused as a whole on a laptop LOQsmith was not tested on (before
-        any firmware call), then under the lock, then re-read the mode so the watchdog can
-        tell LOQsmith's own changes from everyone else's."""
+        any firmware call) and while the journal cannot be written, then under the lock, then
+        re-read the mode so the watchdog can tell LOQsmith's own changes from everyone
+        else's."""
         safety.require_tested(action, "Lenovo settings", None, requested)
         with self.lock:
+            safety.require_journal()
             try:
                 yield
             finally:
@@ -226,7 +229,7 @@ class Hardware:
 
     # ---- reads ---------------------------------------------------------------------
 
-    def state(self, gpu_details: bool = False, devices: bool = True) -> dict:
+    def state(self, gpu_details: bool = False) -> dict:
         with self.lock:
             w = self._w()
             mode = power.get_mode(w)
@@ -245,7 +248,7 @@ class Hardware:
                 "conflicts": self.conflicts(),
                 "vantage_paused": vantage.is_paused(),
                 "last_alert": self.last_alert,
-                **(self._device_state() if devices else {}),
+                **self._device_state(),
             }
 
     def _device_state(self) -> dict:
@@ -351,7 +354,8 @@ class Hardware:
     def restore(self, force: bool = False, factory: bool = False):
         with self._writing("restore"):
             results = actions.restore_all(self._w(), self.bios(), force=force, factory=factory)
-            return results + devices.restore(self._w(), self._energy(), self.support(), force)
+            return results + devices.restore(self._w(), self._energy(), self.support(), force,
+                                             factory)
 
     def _set_device(self, key: str, value, force: bool):
         with self._writing(f"set_{key}", value):
@@ -379,6 +383,7 @@ class Hardware:
         for example after a BIOS update made this laptop an untested one."""
         safety.require_tested("vantage_pause", "Lenovo Vantage")
         with self.lock:
+            safety.require_journal()
             try:
                 return vantage.pause(self._svc())
             finally:
@@ -393,20 +398,34 @@ class Hardware:
 
     # ---- watchdog ------------------------------------------------------------------
 
+    def _note_changes(self, st: dict) -> None:
+        """Journal what was changed outside LOQsmith since the last round."""
+        journal.flush()                             # first, what is still waiting to be written
+        self._note_mode(st.get("mode"))
+        if "devices" in st:
+            now = st.get("devices") or {}
+            battery = now.get("battery_mode")
+            kb = (now.get("keyboard_backlight") or {}).get("level")
+        else:
+            battery, kb = self._battery_mode_now(), self._kb_level_now()
+        self._note_battery(battery)
+        self._note_keyboard(kb)
+
     def watchdog_tick(self, st: dict | None = None) -> str | None:
         """Same rule as `loqsmith guard`. Returns a message when it reverted Custom mode.
-        On a laptop LOQsmith was not tested on it only watches: a revert is a write too."""
+        On a laptop LOQsmith was not tested on it only watches: a revert is a write too.
+
+        Only the firmware itself may stop it. So it reads no more than it needs, and trouble
+        with the notes for History (a damaged or locked journal) is reported after the check."""
         with self.lock:
-            st = st or self.state(devices=False)
-            self._note_mode(st.get("mode"))
-            if "devices" in st:
-                now = st.get("devices") or {}
-                battery = now.get("battery_mode")
-                kb = (now.get("keyboard_backlight") or {}).get("level")
-            else:
-                battery, kb = self._battery_mode_now(), self._kb_level_now()
-            self._note_battery(battery)
-            self._note_keyboard(kb)
+            if st is None:
+                w = self._w()
+                st = {"mode": power.get_mode(w), "sensors": sensors.read(w, include_nvidia=False)}
+            trouble = None
+            try:
+                self._note_changes(st)
+            except Exception as e:  # noqa: BLE001
+                trouble = e
             s = st.get("sensors") or {}
             cpu, gpu = s.get("cpu_temp_c") or 0, s.get("gpu_temp_c") or 0
             hot = cpu >= watchdog.DEFAULT_CPU_MAX or gpu >= watchdog.DEFAULT_GPU_MAX
@@ -420,4 +439,6 @@ class Hardware:
                 msg = f"CPU {cpu} C / GPU {gpu} C stayed too hot in Custom mode."
                 self.last_alert = [time.time(), msg]
                 return msg
+            if trouble:
+                raise trouble
             return None
