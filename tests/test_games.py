@@ -17,6 +17,7 @@ try:
     from PySide6.QtWidgets import QApplication
     from loqsmith.gui.app import OVERLAY_MS, TrayApp
     from loqsmith.gui.backend import Backend
+    from loqsmith.gui import theme
     from loqsmith.gui.overlay import rows_for, temp_color
 except ImportError:  # pragma: no cover
     QApplication = None
@@ -145,14 +146,14 @@ class TestOverlayRows(unittest.TestCase):
                                      "utilization.gpu": "97"}}}
         rows = rows_for(st)
         self.assertEqual([r[0] for r in rows], ["CPU", "GPU", "Load", "Mode"])
-        self.assertEqual(rows[0][1], "81°C   4.3 GHz")
+        self.assertEqual(rows[0][1], "81°C")
         self.assertEqual(rows[1][1], "66°C   52 W   1650 MHz")
         self.assertEqual(rows[2][1], "GPU 97%")
-        self.assertEqual(temp_color(81), "#fbbf24")
-        self.assertEqual(temp_color(95), "#f87171")
+        self.assertEqual([temp_color(t) for t in (60, 81, 95, None)],
+                         [theme.OK, theme.WARN, theme.BAD, theme.TEXT])
         self.assertEqual([r[0] for r in rows_for({})], ["CPU", "GPU"])     # nothing known yet
         fps = rows_for({"fps": {"fps": 143.6, "low1": 98.2}})
-        self.assertEqual(fps[0], ("FPS", "144   1% low 98", "#f9fafb"))
+        self.assertEqual(fps[0], ("FPS", "144   1% low 98", theme.TEXT))
 
 
 if __name__ == "__main__":

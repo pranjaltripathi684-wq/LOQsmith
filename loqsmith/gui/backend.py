@@ -112,6 +112,7 @@ class Backend(QObject):
             self.library = library.Library(folder=self.store.folder)
             self.library.problems = [f"library not loaded: {e}"]
         self._game_now = ""
+        self.waiting: set[str] = set()  # which of the timers' questions wait for their turn
 
     # ---- helpers -------------------------------------------------------------
 
@@ -169,6 +170,7 @@ class Backend(QObject):
 
     @Slot()
     def refresh(self) -> None:
+        self.waiting.discard("refresh")
         try:
             st = self.hw.state(gpu_details=self.gpu_details)
             if not self.via_service:
@@ -262,6 +264,7 @@ class Backend(QObject):
     @Slot()
     def automation_tick(self) -> None:
         """Every 2 s: check the triggers; when one starts or stops, make the changes."""
+        self.waiting.discard("rules")
         try:
             facts = self.facts()
             self._note_game(facts.get("running") or set())

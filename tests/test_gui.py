@@ -7,6 +7,7 @@ Skipped when PySide6 is not installed.
 import os
 import subprocess
 import sys
+import threading
 import time
 import types
 import unittest
@@ -18,7 +19,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import test_fans as tf  # noqa: E402  (stubs Windows modules, provides FanWmi/FanBase)
 
 try:
-    from PySide6.QtCore import QMetaObject, Qt
+    from PySide6.QtCore import QMetaObject, Qt, QTimer
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import QApplication
     from loqsmith.gui import app as app_module
@@ -62,7 +63,7 @@ class TestTrayApp(tf.FanBase):
     def test_first_refresh_fills_the_panel(self):
         self.assertTrue(wait_for(self.app, lambda: self.tray.state.get("mode_name")))
         self.assertTrue(self.panel.mode_buttons["balanced"].isChecked())
-        self.assertEqual(self.panel.values["cpu"].text(), "50°C")
+        self.assertEqual(self.panel.hologram.texts["cpu"], "50°")
 
     def test_mode_button_switches_mode_and_logs(self):
         wait_for(self.app, lambda: self.tray.state)
@@ -80,7 +81,7 @@ class TestTrayApp(tf.FanBase):
         self.panel.mode_buttons["quiet"].click()
         self.assertTrue(wait_for(self.app, lambda: "running" in self.panel.status.text()))
         self.assertEqual(self.wmi.mode, 2)                       # refused
-        self.panel.override.setChecked(True)                     # user allows it
+        self.panel.banner.override.setChecked(True)                     # user allows it
         wait_for(self.app, lambda: self.backend.allow_override)
         self.panel.mode_buttons["quiet"].click()
         self.assertTrue(wait_for(self.app, lambda: self.wmi.mode == 1))
@@ -173,42 +174,44 @@ class TestMainWindow(TestTrayApp):
         super().tearDown()
 
     def test_tuning_rows_follow_firmware_limits(self):
-        self.assertEqual(set(self.win.rows), set(tuning.KEYS))
-        boost = self.win.rows["gpu_boost"]
-        self.assertIsNotNone(boost.combo)  # discrete values -> dropdown, not a slider
-        self.assertEqual([boost.combo.itemData(i) for i in range(boost.combo.count())], [10, 15])
-        spl = self.win.rows["cpu_spl"]
+        page = self.win.tuning_page
+        self.assertEqual(set(page.rows), set(tuning.KEYS))
+        boost = page.rows["gpu_boost"]
+        self.assertIsNone(boost.slider)    # discrete values -> a button for each, not a slider
+        self.assertEqual(list(boost.choices.buttons), [10, 15])
+        spl = page.rows["cpu_spl"]
         self.assertEqual((spl.slider.minimum(), spl.slider.maximum()), (40, 70))
-        self.assertFalse(self.win.apply_btn.isEnabled())
+        self.assertFalse(page.apply_btn.isEnabled())
 
     def test_apply_tuning_changes(self):
-        boost = self.win.rows["gpu_boost"]
-        boost.combo.setCurrentIndex(boost.combo.findData(15))
-        self.win.rows["cpu_spl"].spin.setValue(45)
-        self.assertTrue(self.win.apply_btn.isEnabled())
-        self.win.apply_btn.click()
+        page = self.win.tuning_page
+        page.rows["gpu_boost"].choices.buttons[15].click()
+        page.rows["cpu_spl"].spin.setValue(45)
+        self.assertTrue(page.apply_btn.isEnabled())
+        page.apply_btn.click()
         self.assertTrue(wait_for(self.app, lambda: self.wmi.custom[(2, 1)] == 15
                                  and self.wmi.custom[(1, 2)] == 45))
         self.assertEqual(self.wmi.mode, 0xFF)
-        self.assertTrue(wait_for(self.app, lambda: not self.win.apply_btn.isEnabled()))
+        self.assertTrue(wait_for(self.app, lambda: not page.apply_btn.isEnabled()))
 
     def test_multi_change_is_all_or_nothing(self):
         self.tray._set_features.emit({"cpu_spl": 45, "gpu_tgp": 62})  # 62 not allowed
-        self.assertTrue(wait_for(self.app, lambda: "62" in self.win.statusBar().currentMessage()))
+        self.assertTrue(wait_for(self.app, lambda: "62" in self.win.status.text()))
         self.assertEqual(self.wmi.writes, [])
 
     def test_fan_editor_locked_until_verified_then_applies(self):
-        self.assertFalse(self.win.fan_editor.isEnabled())
-        self.assertFalse(self.win.fan_lock.isHidden())
-        self.win.request_verify_fans.emit()
-        self.assertTrue(wait_for(self.app, lambda: self.win.fan_editor.isEnabled()))
-        self.win.fan_preset_buttons["cool"].click()
-        self.assertTrue(self.win.fan_apply.isEnabled())
-        self.win.fan_apply.click()
+        page = self.win.fans_page
+        self.assertFalse(page.editor.isEnabled())
+        self.assertFalse(page.lock.isHidden())
+        page.verify_btn.click()
+        self.assertTrue(wait_for(self.app, lambda: page.editor.isEnabled()))
+        page.presets.buttons["cool"].click()
+        self.assertTrue(page.apply_btn.isEnabled())
+        page.apply_btn.click()
         self.assertTrue(wait_for(self.app, lambda: self.wmi.table[(2, 5)] == fans.PRESETS["cool"]))
 
     def test_fan_editor_never_below_lenovo_and_monotonic(self):
-        ed = self.win.fan_editor
+        ed = self.win.fans_page.editor
         ed.set_levels([1] * 10)                       # below Lenovo's curve -> clamped
         self.assertEqual(ed.levels, [1, 2, 3, 4, 5, 6, 7, 8, 8, 8])
         ed.resize(800, 300)
@@ -220,40 +223,45 @@ class TestMainWindow(TestTrayApp):
 
     def test_history_tab_lists_attempts_including_refused(self):
         self.tray._set_features.emit({"gpu_tgp": 62})
-        wait_for(self.app, lambda: "62" in self.win.statusBar().currentMessage())
-        self.win.tabs.setCurrentWidget(self.win.history_page)
-        self.win.filter.setCurrentText("blocked")
-        self.assertGreaterEqual(self.win.table.rowCount(), 1)
-        self.assertEqual(self.win.table.item(0, 1).text(), "blocked")
+        wait_for(self.app, lambda: "62" in self.win.status.text())
+        page = self.win.history_page
+        self.win.tabs.setCurrentWidget(page)
+        page.filter.setCurrentText("Refused")
+        self.assertGreaterEqual(page.table.rowCount(), 1)
+        self.assertEqual(page.table.item(0, 3).text(), "Refused")
 
     def test_untested_laptop_shows_why_and_switches_the_controls_off(self):
         win, panel = self.win, self.panel
         machine._known = machine.Machine("LENOVO", "83DV", "NMCN30WW", "LOQ 15IRX9")
         self.tray._refresh.emit()
-        self.assertTrue(wait_for(self.app, lambda: panel.read_only and win.rows))
+        self.assertTrue(wait_for(self.app, lambda: panel.read_only and win.tuning_page.rows))
         self.tray._details_wanted.emit(True)
         for busy in (True, False):
             win.set_busy(busy)
             panel.set_busy(busy)
         self.app.processEvents()
         for w in [*panel.mode_buttons.values(), *panel.fan_buttons.values(), panel.restore_btn,
-                  *win.mode_buttons.values(), *win.rows.values(), win.apply_btn,
-                  win.fan_editor, win.fan_apply, *win.dev_battery.values(),
-                  *win.dev_backlight.values(), *win.dev_locks.values(), win.restore_btn]:
+                  *win.mode_buttons.values(), *win.tuning_page.rows.values(),
+                  *win.tuning_page.preset_buttons.values(), win.tuning_page.apply_btn,
+                  win.fans_page.editor, win.fans_page.apply_btn,
+                  *win.fans_page.presets.buttons.values(),
+                  *win.device_page.battery.buttons.values(),
+                  *win.device_page.backlight.buttons.values(),
+                  *win.device_page.locks.values(), win.history_page.restore_btn]:
             self.assertFalse(w.isEnabled(), w)
         for w in (panel, win):
-            self.assertIn("not been tested on this laptop", w.banner_text.text())
+            self.assertIn("not been tested on this laptop", w.banner.words.text())
             self.assertFalse(w.banner.isHidden())
-            self.assertTrue(w.pause_btn.isHidden())
-        self.assertTrue(win.fan_lock.isHidden())
-        self.assertIn("not been tested", win.statusBar().currentMessage())
+            self.assertTrue(w.banner.pause_btn.isHidden())
+        self.assertTrue(win.fans_page.lock.isHidden())
+        self.assertIn("only reads", win.status.text())
         # back to normal if the laptop turns out to be a tested one after all
         machine._known = tf.base.TESTED_LAPTOP
         self.tray._refresh.emit()
         self.assertTrue(wait_for(self.app, lambda: win.read_only is None))
         self.assertTrue(win.mode_buttons["quiet"].isEnabled())
         self.assertTrue(panel.mode_buttons["quiet"].isEnabled())
-        self.assertTrue(win.restore_btn.isEnabled())
+        self.assertTrue(win.history_page.restore_btn.isEnabled())
         self.assertTrue(win.banner.isHidden())
 
     def test_close_hides_but_app_keeps_running(self):
@@ -318,6 +326,63 @@ class TestMessagesToTheApp(unittest.TestCase):
             self.assertTrue(wait_for(self.app, lambda: self.done))
             self.assertEqual(self.done, ["panel"])
             self.assertEqual(second.communicate(timeout=10)[0].strip(), "None")
+
+
+class SlowService:
+    """Stands in for a service whose answers take long, as when every processor is busy."""
+
+    def __init__(self):
+        self.asked, self.answer = [], threading.Event()
+
+    def state(self, gpu_details=False) -> dict:
+        self.asked.append("state")
+        self.answer.wait(30)
+        return {"mode_name": "quiet"}
+
+    uses_service = True
+
+
+@unittest.skipIf(QApplication is None, "PySide6 not installed")
+class TestSlowService(tf.FanBase):
+    def test_questions_do_not_pile_up(self):
+        app = QApplication.instance() or QApplication([])
+        slow, ticks, states = SlowService(), [], []
+        backend = Backend(hardware=slow, facts=lambda: ticks.append(1) or {})
+        tray = TrayApp(app, backend, use_tray=False)
+        backend.state.connect(states.append)
+        tray.timer.stop()
+        tray.rules_timer.stop()
+        self.assertTrue(wait_for(app, lambda: slow.asked))          # it waits for this one
+        for _ in range(20):
+            tray.timer.timeout.emit()
+            tray.rules_timer.timeout.emit()
+        slow.answer.set()
+        self.assertTrue(wait_for(app, lambda: tray.state and ticks))
+        QMetaObject.invokeMethod(backend, "send_automation", Qt.BlockingQueuedConnection)
+        app.processEvents()
+        self.assertEqual((len(states), len(ticks)), (2, 1))         # the first and one more
+        for asked in (states, ticks):                               # and it goes on asking
+            before = len(asked)
+            tray.timer.timeout.emit()
+            tray.rules_timer.timeout.emit()
+            self.assertTrue(wait_for(app, lambda: len(asked) > before))
+        self.assertTrue(tray.stop())
+
+    def test_quitting_while_the_service_is_slow_is_not_a_crash(self):
+        """Up to 0.12.0 Windows logged a crash (0xC0000409): Qt gives up if a thread that
+        still runs is destroyed."""
+        code = ("import sys; sys.path[:0] = sys.argv[1:]; import test_gui as t\n"
+                "app = t.QApplication([]); t.app_module.QUIT_WAIT_MS = 200\n"
+                "slow = t.SlowService(); tray = t.TrayApp(app, t.Backend(hardware=slow),"
+                " use_tray=False)\n"
+                "assert t.wait_for(app, lambda: slow.asked)\n"
+                "t.QTimer.singleShot(0, tray.quit if sys.platform == sys.argv[2] else app.quit)\n"
+                "sys.exit(t.app_module.run(app, tray))")
+        tests = Path(__file__).resolve().parent
+        for how in (sys.platform, "Windows ends the session"):
+            out = subprocess.run([sys.executable, "-c", code, str(tests.parent), how, str(tests)],
+                                 cwd=tests, timeout=60, capture_output=True, text=True)
+            self.assertEqual((out.returncode, out.stderr), (0, ""), how)
 
 
 if __name__ == "__main__":

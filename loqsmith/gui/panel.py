@@ -4,58 +4,30 @@
 import sys
 import time
 
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QGuiApplication, QLinearGradient, QPainter
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QScrollArea, QVBoxLayout,
+                               QWidget)
 
-from .icons import color_of
+from . import controls, theme
+from .hologram import Hologram, number
 
 MODES = [("quiet", "Quiet"), ("balanced", "Balanced"), ("performance", "Performance"),
          ("custom", "Custom")]
 FANS = [("lenovo", "Lenovo"), ("cool", "Cool"), ("max", "Max")]
 BATTERY = [("normal", "Normal"), ("conservation", "Conserve"), ("rapid", "Rapid")]
-PANEL_WIDTH = 340
-FRAME = 1          # the panel's 1 px border, kept outside the scrolling area
-
-STYLE = """
-QWidget#panel { background: #0f1115; border: 1px solid #262a33; border-radius: 12px; }
-QLabel { color: #d1d5db; font-size: 12px; }
-QLabel#title { color: #f9fafb; font-size: 15px; font-weight: 600; }
-QLabel#section { color: #9ca3af; font-size: 11px; font-weight: 600;
-                 letter-spacing: 0.5px; margin-top: 6px; }
-QLabel#value { color: #f9fafb; font-size: 18px; font-weight: 600; }
-QLabel#hint { color: #6b7280; font-size: 11px; }
-QLabel#rules { color: #34d399; font-size: 11px; }
-QPushButton { background: #1a1d24; color: #e5e7eb; border: 1px solid #2b303b;
-              border-radius: 8px; padding: 7px 8px; font-size: 12px; }
-QPushButton:hover { border-color: #4b5563; }
-QPushButton:checked { background: #1f2937; border: 1px solid ACCENT; color: #ffffff; }
-QPushButton:disabled { color: #4b5563; }
-QPushButton#primary { background: #1f2937; }
-QFrame#banner { background: #2a2111; border: 1px solid #6b4f12; border-radius: 8px; }
-QFrame#banner QLabel { color: #fbbf24; }
-QFrame#banner QPushButton { background: #3a2d10; border-color: #8a6516; color: #fde68a; }
-QLabel#paused { color: #9ca3af; font-size: 11px; }
-QPushButton#link { background: transparent; border: none; color: #93c5fd; padding: 0 2px;
-                   font-size: 11px; text-decoration: underline; }
-QCheckBox { color: #fbbf24; font-size: 11px; }
-QFrame#card { background: #151820; border: 1px solid #222631; border-radius: 10px; }
-QScrollArea#panelScroll, QWidget#panelViewport, QWidget#content { background: transparent;
-                                                                 border: none; }
-QScrollBar:vertical { background: transparent; width: 8px; margin: 6px 2px 6px 0; }
-QScrollBar::handle:vertical { background: #2b303b; border-radius: 3px; min-height: 32px; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-"""
-
-
-def _watts(value) -> str:
-    """nvidia-smi reports limits like '60.00'; show '60'."""
-    try:
-        return f"{float(value):.0f}"
-    except (TypeError, ValueError):
-        return str(value)
+TIPS = {"lenovo": "Lenovo's own fan curve",
+        "cool": "Faster fans than Lenovo's. This switches to Custom, the only mode with a fan "
+                "curve of its own.",
+        "max": "All fans at full speed. This switches to Custom, the only mode with a fan curve "
+               "of its own.",
+        "normal": "Charges to 100%",
+        "conservation": "Stops charging at about 80%, which makes the battery last more years",
+        "rapid": "Charges as fast as possible, which wears the battery more"}
+PANEL_WIDTH = 400
+FRAME = 1                  # the panel's 1 px border, kept outside the scrolling area
+SIDE = 12                  # empty space left and right; buttons keep 6 px more for their light
+PICTURE, SMALLEST_PICTURE = 252, 176       # height of the see-through laptop
 
 
 def friendly_conflicts(conflicts: list[str]) -> str:
@@ -69,6 +41,76 @@ def friendly_conflicts(conflicts: list[str]) -> str:
         if name not in names:
             names.append(name)
     return " and ".join(names)
+
+
+def battery_words(battery: dict | None, mode: str | None) -> str:
+    """What the battery's ring does not say, e.g. "Stops at about 80%, health 97%"."""
+    b, words = battery or {}, []
+    if mode == "conservation":
+        words.append("stops at about 80%")
+    health, cycles = number(b.get("health_percent")), number(b.get("cycles"))
+    if health:
+        words.append(f"health {health:.0f}%")
+    if cycles:
+        words.append(f"{cycles:.0f} cycles")
+    line = ", ".join(words)
+    return line[:1].upper() + line[1:]
+
+
+class Banner(QFrame):
+    """Shown while changes are refused: Lenovo's own app is in the way, or LOQsmith was
+    never tested on this laptop. wide: the buttons stand beside the text, not below it."""
+
+    def __init__(self, wide: bool = False):
+        super().__init__(objectName="banner")
+        lay = QHBoxLayout(self) if wide else QVBoxLayout(self)
+        lay.setContentsMargins(12, 4 if wide else 9, 8, 4)
+        lay.setSpacing(2)
+        self.words = controls.label("", wrap=True)
+        lay.addWidget(self.words, 1)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        self.pause_btn = controls.Button(
+            "Pause Vantage", own=theme.WARN,
+            tip="Stops Lenovo Vantage's background services until you resume them. Nothing is "
+                "uninstalled, and every step is logged.")
+        self.override = controls.Check(
+            "Allow changes anyway", tip="Write even while Vantage runs. It may undo your changes.")
+        row.addWidget(self.pause_btn)
+        row.addWidget(self.override)
+        row.addStretch()
+        lay.addLayout(row)
+        self.hide()
+
+    def update_state(self, st: dict) -> None:
+        read_only, conflicts = st.get("read_only"), st.get("conflicts") or []
+        for w in (self.pause_btn, self.override):          # neither would help there
+            w.setVisible(not read_only)
+        if read_only:
+            self.words.setText(read_only)
+        elif conflicts:
+            self.words.setText(f"{friendly_conflicts(conflicts)} is running and controls the "
+                               "same settings, so changes are refused.")
+            self.override.blockSignals(True)
+            self.override.setChecked(bool(st.get("allow_override")))
+            self.override.blockSignals(False)
+        self.setVisible(bool(read_only or conflicts))
+
+
+class _Glass(QWidget):
+    """The panel's rounded body."""
+
+    def paintEvent(self, _e):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        shade = QLinearGradient(0, 0, 0, self.height())
+        shade.setColorAt(0, theme.col(theme.BG_BOTTOM))
+        shade.setColorAt(0.45, theme.col(theme.BG_TOP))
+        shade.setColorAt(1, theme.col(theme.BG_BOTTOM))
+        p.setBrush(shade)
+        p.setPen(theme.pen(theme.LINE))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 14, 14)
+        p.end()
 
 
 class QuickPanel(QWidget):
@@ -97,215 +139,142 @@ class QuickPanel(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         # rounded frame > scroll area > content. The panel is sized to its content (see
         # fit); the scroll area only comes into play on a screen too short to show it all.
-        self.body = QWidget(objectName="panel")
+        self.body = _Glass()
         outer.addWidget(self.body)
         frame = QVBoxLayout(self.body)
         frame.setContentsMargins(FRAME, FRAME, FRAME, FRAME)
-        self.scroll = QScrollArea(objectName="panelScroll")
+        self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.scroll.viewport().setObjectName("panelViewport")
         frame.addWidget(self.scroll)
         self.content = QWidget(objectName="content")
         self.scroll.setWidget(self.content)
         lay = QVBoxLayout(self.content)
-        lay.setContentsMargins(16 - FRAME, 14 - FRAME, 16 - FRAME, 14 - FRAME)
-        lay.setSpacing(8)
+        lay.setContentsMargins(SIDE - FRAME, 12 - FRAME, SIDE - FRAME, 12 - FRAME)
+        lay.setSpacing(4)
 
-        # header
         head = QHBoxLayout()
-        head.addWidget(QLabel("LOQsmith", objectName="title"))
-        head.addStretch()
-        self.mode_label = QLabel("…")
-        head.addWidget(self.mode_label)
-        lay.addLayout(head)
-        # active automatic rules, e.g. "⚡ On battery: save power"
-        self.rules_line = QLabel("", objectName="rules", wordWrap=True)
+        head.setContentsMargins(6, 0, 6, 0)
+        head.addWidget(controls.Logo(22))
+        head.addSpacing(20)
+        # the automatic rules that are active now
+        self.rules_line = controls.Short(font=theme.font(15, 400), color=theme.SOFT, icon="rule")
+        self.rules_line.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.rules_line.hide()
-        lay.addWidget(self.rules_line)
+        head.addWidget(self.rules_line, 1)
+        head.addStretch()
+        lay.addLayout(head)
+        line = QFrame(objectName="line")
+        line.setFixedHeight(1)
+        ruler = QHBoxLayout()
+        ruler.setContentsMargins(6, 4, 6, 0)
+        ruler.addWidget(line)
+        lay.addLayout(ruler)
 
-        # conflict banner
-        self.banner = QFrame(objectName="banner")
-        bl = QVBoxLayout(self.banner)
-        bl.setContentsMargins(10, 8, 10, 8)
-        self.banner_text = QLabel(wordWrap=True)
-        bl.addWidget(self.banner_text)
-        brow = QHBoxLayout()
-        self.pause_btn = QPushButton("Pause Vantage")
-        self.pause_btn.setToolTip("Stops Lenovo Vantage's background services until you resume "
-                                  "them. Nothing is uninstalled, and every step is logged.")
-        self.pause_btn.clicked.connect(self.request_pause_vantage)
-        brow.addWidget(self.pause_btn)
-        self.override = QCheckBox("Allow changes anyway")
-        self.override.setToolTip("Write even while Vantage runs. It may undo your changes.")
-        self.override.toggled.connect(self.override_changed)
-        brow.addWidget(self.override)
-        brow.addStretch()
-        bl.addLayout(brow)
-        self.banner.hide()
+        self.banner = Banner()     # Lenovo's own app in the way, or an untested laptop
+        self.banner.pause_btn.clicked.connect(self.request_pause_vantage)
+        self.banner.override.toggled.connect(self.override_changed)
         lay.addWidget(self.banner)
+        self.hologram = Hologram()
+        self.hologram.setFixedHeight(PICTURE)
+        lay.addWidget(self.hologram)
 
-        # Vantage paused by LOQsmith
-        self.paused_row = QWidget()
-        prow = QHBoxLayout(self.paused_row)
-        prow.setContentsMargins(0, 0, 0, 0)
-        prow.addWidget(QLabel("Lenovo Vantage is paused by LOQsmith.", objectName="paused"))
-        self.resume_btn = QPushButton("Resume it", objectName="link")
-        self.resume_btn.setCursor(Qt.PointingHandCursor)
-        self.resume_btn.clicked.connect(self.request_resume_vantage)
-        prow.addWidget(self.resume_btn)
-        prow.addStretch()
-        self.paused_row.hide()
-        lay.addWidget(self.paused_row)
-
-        # power modes
-        lay.addWidget(QLabel("POWER MODE", objectName="section"))
         self.mode_group = QButtonGroup(self)
-        self.mode_group.setExclusive(True)
-        row = QHBoxLayout()
         self.mode_buttons = {}
+        row = QHBoxLayout()
+        row.setSpacing(0)
         for key, text in MODES:
-            b = QPushButton(text, checkable=True)
+            b = controls.ModeButton(key, text, tile=True)
             b.clicked.connect(lambda _=False, k=key: self.request_mode.emit(k))
             self.mode_group.addButton(b)
             self.mode_buttons[key] = b
             row.addWidget(b)
         lay.addLayout(row)
 
-        # fans
-        lay.addWidget(QLabel("FANS", objectName="section"))
-        self.fan_group = QButtonGroup(self)
-        self.fan_group.setExclusive(True)
-        row = QHBoxLayout()
-        self.fan_buttons = {}
-        for key, text in FANS:
-            b = QPushButton(text, checkable=True)
-            b.clicked.connect(lambda _=False, k=key: self.request_fans.emit(k))
-            self.fan_group.addButton(b)
-            self.fan_buttons[key] = b
-            row.addWidget(b)
-        lay.addLayout(row)
-        lay.addWidget(QLabel("Fan curves apply in Custom mode. Never slower than Lenovo's curve.",
-                             objectName="hint", wordWrap=True))
-
-        # battery charge mode
-        self.battery_box = QWidget()
-        bb = QVBoxLayout(self.battery_box)
-        bb.setContentsMargins(0, 0, 0, 0)
-        bb.setSpacing(6)
-        bb.addWidget(QLabel("BATTERY", objectName="section"))
-        self.battery_group = QButtonGroup(self)
-        self.battery_group.setExclusive(True)
-        row = QHBoxLayout()
-        self.battery_buttons = {}
-        for key, text in BATTERY:
-            b = QPushButton(text, checkable=True)
-            b.clicked.connect(lambda _=False, k=key: self.request_battery_mode.emit(k))
-            self.battery_group.addButton(b)
-            self.battery_buttons[key] = b
-            row.addWidget(b)
-        bb.addLayout(row)
-        self.battery_hint = QLabel("", objectName="hint", wordWrap=True)
-        bb.addWidget(self.battery_hint)
+        self.fans = controls.Segments(FANS)
+        self.fans.chosen.connect(lambda key: self.request_fans.emit(key))
+        self.fan_buttons = self.fans.buttons
+        lay.addWidget(self._make_row("Fans", self.fans))
+        self.battery = controls.Segments(BATTERY)
+        self.battery.chosen.connect(lambda key: self.request_battery_mode.emit(key))
+        self.battery_buttons = self.battery.buttons
+        self.battery_hint = controls.label("", "dim", wrap=True)
+        self.battery_box = self._make_row("Battery", self.battery, self.battery_hint)
         self.battery_box.hide()
         lay.addWidget(self.battery_box)
-
-        # screen refresh rate
-        self.screen_box = QWidget()
-        sb = QVBoxLayout(self.screen_box)
-        sb.setContentsMargins(0, 0, 0, 0)
-        sb.setSpacing(6)
-        sb.addWidget(QLabel("SCREEN", objectName="section"))
-        row = QHBoxLayout()
-        self.screen_group = QButtonGroup(self)
-        self.screen_group.setExclusive(True)
-        self.screen_buttons = []
-        for _ in range(2):                       # lowest and highest rate, set in update
-            b = QPushButton("", checkable=True)
-            b.clicked.connect(lambda _=False, btn=b: self.request_refresh.emit(btn.property("hz")))
-            self.screen_group.addButton(b)
-            self.screen_buttons.append(b)
-            row.addWidget(b)
-        sb.addLayout(row)
+        for key, b in [*self.fan_buttons.items(), *self.battery_buttons.items()]:
+            b.setToolTip(TIPS[key])
+        self.screen_rates = controls.Segments()        # lowest and highest, set in update
+        self.screen_rates.chosen.connect(lambda hz: self.request_refresh.emit(hz))
+        self.screen_box = self._make_row("Screen", self.screen_rates)
         self.screen_box.hide()
         lay.addWidget(self.screen_box)
 
-        # live sensors
-        lay.addWidget(QLabel("LIVE", objectName="section"))
-        card = QFrame(objectName="card")
-        grid = QGridLayout(card)
-        grid.setContentsMargins(12, 10, 12, 10)
-        self.values = {}
-        for col, (key, label) in enumerate([("cpu", "CPU"), ("gpu", "GPU"), ("gpu_w", "GPU power")]):
-            grid.addWidget(QLabel(label), 0, col)
-            v = QLabel("–", objectName="value")
-            grid.addWidget(v, 1, col)
-            self.values[key] = v
-        lay.addWidget(card)
+        self.paused_row = QWidget(objectName="clear")  # Vantage paused by LOQsmith
+        row = QHBoxLayout(self.paused_row)
+        row.setContentsMargins(6, 0, 6, 0)
+        row.setSpacing(0)
+        row.addWidget(controls.label("Lenovo Vantage is paused by LOQsmith.", "dim"))
+        self.resume_btn = controls.Link("Resume it")
+        self.resume_btn.clicked.connect(self.request_resume_vantage)
+        row.addWidget(self.resume_btn)
+        row.addStretch()
+        self.paused_row.hide()
+        lay.addWidget(self.paused_row)
 
-        # status + footer
-        self.status = QLabel("", objectName="hint", wordWrap=True)
+        self.status = controls.label("", wrap=True)
+        self.status.setTextFormat(Qt.PlainText)
+        self.status.setContentsMargins(6, 2, 6, 2)
+        self.status.hide()
         lay.addWidget(self.status)
         foot = QHBoxLayout()
-        self.restore_btn = QPushButton("Restore all")
-        self.restore_btn.setToolTip("Put back your original mode, limits and Lenovo's fan curve")
+        foot.setSpacing(0)
+        self.restore_btn = controls.Button(
+            "Restore all", tip="Put back your original mode, limits and Lenovo's fan curve")
         self.restore_btn.clicked.connect(self.request_restore)
-        foot.addWidget(self.restore_btn)
-        self.full_btn = QPushButton("Open LOQsmith", objectName="primary")
+        self.full_btn = controls.Button("Open LOQsmith", main=True)
         self.full_btn.clicked.connect(self.open_full)
-        foot.addWidget(self.full_btn)
+        foot.addWidget(self.restore_btn, 1)
+        foot.addWidget(self.full_btn, 1)
         lay.addLayout(foot)
+        controls.dress(self, None)
 
-        self._apply_accent("balanced")
+    @staticmethod
+    def _make_row(name: str, choices: QWidget, hint: QWidget | None = None) -> QWidget:
+        box = QWidget(objectName="clear")
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(6, 0, 3, 0)
+        lay.setSpacing(2)
+        row = QHBoxLayout()
+        row.setSpacing(0)
+        words = controls.label(name, "name")
+        words.setFixedWidth(78)
+        row.addWidget(words)
+        row.addWidget(choices, 1)
+        lay.addLayout(row)
+        if hint:
+            hint.setContentsMargins(82, 0, 0, 2)
+            lay.addWidget(hint)
+        return box
+
+    @property
+    def screen_buttons(self) -> list:
+        return list(self.screen_rates.buttons.values())
 
     # ---- state -----------------------------------------------------------------
-
-    def _apply_accent(self, mode_name: str | None) -> None:
-        self.setStyleSheet(STYLE.replace("ACCENT", color_of(mode_name)))
 
     @Slot(dict)
     def update_state(self, st: dict) -> None:
         name = st.get("mode_name")
-        self._apply_accent(name)
-        color = color_of(name)
-        self.mode_label.setText(f"<span style='color:{color}'>●</span> {str(name).title()}")
-        if name in self.mode_buttons:
-            self.mode_buttons[name].setChecked(True)
-        choice = st.get("fan_choice")
-        if choice in self.fan_buttons and name == "custom":
-            self.fan_buttons[choice].setChecked(True)
-        elif name != "custom":
-            # outside Custom mode Lenovo's mode curve is active, whatever the table says
-            self.fan_buttons["lenovo"].setChecked(True)
-        s = st.get("sensors") or {}
-        self.values["cpu"].setText(f"{s.get('cpu_temp_c', '–')}°C")
-        self.values["gpu"].setText(f"{s.get('gpu_temp_c', '–')}°C")
-        nv = s.get("nvidia") or {}
-        if nv.get("power.draw"):
-            limit = nv.get("power.limit")
-            self.values["gpu_w"].setText(f"{float(nv['power.draw']):.0f} W"
-                                         + (f"<span style='color:#6b7280;font-size:11px'>"
-                                            f" / {_watts(limit)} W</span>" if limit else ""))
-        else:
-            self.values["gpu_w"].setText("idle")
-        conflicts = st.get("conflicts") or []
+        controls.dress(self, name)
+        self.hologram.update_state(st)
+        controls.choose(self.mode_group, self.mode_buttons, name)
+        # outside Custom mode Lenovo's mode curve is active, whatever the table says
+        self.fans.choose(st.get("fan_choice") if name == "custom" else "lenovo")
         was, self.read_only = self.read_only, st.get("read_only")
-        self.pause_btn.setVisible(not self.read_only)      # neither would help
-        self.override.setVisible(not self.read_only)
-        if self.read_only:
-            self.banner_text.setText(self.read_only)
-            self.banner.show()
-        elif conflicts:
-            self.banner_text.setText(f"⚠ {friendly_conflicts(conflicts)} is running and "
-                                     "controls the same settings, so changes are refused.")
-            self.override.blockSignals(True)
-            self.override.setChecked(bool(st.get("allow_override")))
-            self.override.blockSignals(False)
-            self.banner.show()
-        else:
-            self.banner.hide()
-        self.paused_row.setVisible(bool(st.get("vantage_paused")) and not conflicts)
+        self.banner.update_state(st)
+        self.paused_row.setVisible(bool(st.get("vantage_paused")) and not st.get("conflicts"))
         self._update_battery(st)
         self._update_screen(st.get("display"))
         if self.read_only or was:
@@ -315,57 +284,42 @@ class QuickPanel(QWidget):
     def _update_battery(self, st: dict) -> None:
         mode = (st.get("devices") or {}).get("battery_mode")
         self.battery_box.setVisible(mode is not None)
-        if mode in self.battery_buttons:
-            self.battery_buttons[mode].setChecked(True)
-        b = st.get("battery") or {}
-        bits = []
-        if b.get("percent") is not None:
-            bits.append(f"{b['percent']}%" + (" on AC" if b.get("on_ac") else " on battery"))
-        if mode == "conservation":
-            bits.append("stops at about 80%")
-        if b.get("health_percent") is not None:
-            bits.append(f"health {b['health_percent']:.0f}%, {b.get('cycles')} cycles")
-        self.battery_hint.setText(" · ".join(bits))
+        self.battery.choose(mode)
+        self.battery_hint.setText(battery_words(st.get("battery"), mode))
+        self.battery_hint.setVisible(bool(self.battery_hint.text()))
 
     def _update_screen(self, d: dict | None) -> None:
         rates = (d or {}).get("rates") or []
         self.screen_box.setVisible(len(rates) >= 2)
-        if len(rates) < 2:
-            return
-        for b, hz in zip(self.screen_buttons, (rates[0], rates[-1])):
-            b.setProperty("hz", hz)
-            b.setText(f"{hz} Hz")
-            b.setChecked(hz == d.get("hz"))
-        if d.get("hz") not in (rates[0], rates[-1]):
-            self.screen_group.setExclusive(False)    # a rate in between: neither button
-            for b in self.screen_buttons:
-                b.setChecked(False)
-            self.screen_group.setExclusive(True)
+        if len(rates) >= 2:
+            self.screen_rates.set_options((hz, f"{hz} Hz") for hz in (rates[0], rates[-1]))
+            self.screen_rates.choose(d.get("hz"))      # a rate in between: neither button
 
     @Slot(str, str)
     def show_result(self, level: str, message: str) -> None:
-        color = {"ok": "#34d399", "warn": "#fbbf24", "error": "#f87171"}.get(level, "#9ca3af")
-        self.status.setText(f"<span style='color:{color}'>{message}</span>")
+        self.status.setText(message)
+        self.status.setStyleSheet(f"color: {theme.LEVELS.get(level, theme.SOFT)}")
+        self.status.setVisible(bool(message))
         self.fit()
 
     @Slot(bool)
     def set_busy(self, busy: bool) -> None:
         for b in [*self.mode_buttons.values(), *self.fan_buttons.values(), self.restore_btn,
-                  self.pause_btn, *self.battery_buttons.values()]:
+                  self.banner.pause_btn, *self.battery_buttons.values()]:
             b.setEnabled(not busy and not self.read_only)
         # the refresh rate is a Windows setting, and Vantage can always be resumed
         for b in [self.resume_btn, *self.screen_buttons]:
             b.setEnabled(not busy)
 
-    # ---- placement ---------------------------------------------------------------
-
     @Slot(dict)
     def update_automation(self, data: dict) -> None:
         active = set(data.get("active") or [])
         names = [r["name"] for r in data.get("rules") or [] if r["id"] in active]
-        self.rules_line.setText("⚡ " + ", ".join(names) if names else "")
+        self.rules_line.setText(", ".join(names))
         self.rules_line.setVisible(bool(names))
         self.fit()
+
+    # ---- placement ---------------------------------------------------------------
 
     def available_area(self) -> QRect:
         """Free desktop space (without the taskbar) on the screen the panel opens on."""
@@ -377,6 +331,8 @@ class QuickPanel(QWidget):
     def content_height(self) -> int:
         """Height the content needs at the panel's width, wrapped text included."""
         lay = self.content.layout()
+        for row in (self.banner, self.battery_box, self.screen_box, self.paused_row):
+            row.updateGeometry()       # else Qt answers with their old height until its next round
         lay.activate()
         width = PANEL_WIDTH - 2 * FRAME
         need = (lay.totalHeightForWidth(width) if lay.hasHeightForWidth()
@@ -388,10 +344,14 @@ class QuickPanel(QWidget):
 
         Never adjustSize(): for a window Qt caps that at 2/3 of the screen height and the
         layout then squeezes rows into each other. If the screen really is too short for
-        everything, the panel scrolls instead of squeezing.
+        everything, the laptop's picture gets smaller first; then the panel scrolls.
         """
-        need = self.content_height() + 2 * FRAME
         room = self.available_area().height() - 16
+        self.hologram.setFixedHeight(PICTURE)
+        need = self.content_height() + 2 * FRAME
+        if need > room:
+            self.hologram.setFixedHeight(max(SMALLEST_PICTURE, PICTURE - (need - room)))
+            need = self.content_height() + 2 * FRAME
         fits = need <= room
         # No scroll bar at all when everything fits: with one showing, the text is a little
         # narrower, wraps taller and would keep the scroll bar from ever going away.

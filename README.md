@@ -4,7 +4,7 @@ Open-source, auditable hardware control for Lenovo LOQ laptops: a lightweight,
 transparent alternative to Lenovo Vantage and Legion Space, which Lenovo does not
 offer for LOQ Gen 9.
 
-**Status:** Windows prototype (v0.12.0). Developed and tested on a LOQ 15ARP9
+**Status:** Windows prototype (v0.13.0). Developed and tested on a LOQ 15ARP9
 (83JC, BIOS PQCN31WW, Ryzen 5 7235HS, RTX 3050 A Laptop GPU).
 
 ## Why another tool?
@@ -31,7 +31,7 @@ No ads, no account, no telemetry.
 | GPU power (Custom mode) | Dynamic Boost works: driver limit 60 -> 65 W verified. TGP is stored but ignored by the driver on RTX 3050 A (see [docs](docs/LOQ-15ARP9-83JC-PQCN31WW.md)) |
 | Presets (`cool`, `max-gpu`) | Working |
 | Thermal watchdog for Custom mode | Working (simulated tests) |
-| Live sensors (CPU/GPU temperature, GPU power and clocks) | Working |
+| Live sensors (CPU/GPU temperature, GPU power, clock and load) | Working |
 | Change journal + restore | Working, verified on hardware |
 | Fan curves (firmware `Fan_Set_Table`) | Working, verified on hardware (both fans): presets `cool`, `max` and custom 10-point curves, never slower than Lenovo's own curve |
 | Battery: conservation (stops at about 80%), normal, rapid charge; health and cycle count | Working on hardware: every mode change read back correctly |
@@ -39,12 +39,13 @@ No ads, no account, no telemetry.
 | Built-in screen refresh rate (60 / 75 / 100 / 120 / 144 Hz) | Working on hardware, with a Lenovo-style popup for each change |
 | Tray app (tray icon + quick panel) | Working on hardware: mode switching, fan presets, live sensors, restore |
 | Full window (Dashboard, Games, Tuning, Fans, Device, Automation, History) | Working on hardware: keyboard light and Fn lock changed from its Device tab. Applying limits from the Tuning tab and hand-drawn fan curves from the Fans tab: tested in simulation, first run on hardware pending |
+| The look since 0.13: your laptop as a see-through drawing with live gauges, and every screen in the colour of the power mode | Working on hardware: power modes and fan presets switched from it, every change read back. The overlay and the popups in the new look: tested with made-up values, first run on hardware pending |
 | Read-only on laptops and BIOS versions LOQsmith has not been tested on | Built and tested (simulated laptops); this laptop is recognised as tested |
 | Privileged service: app runs without admin, writes attributed to the calling program | Working on hardware: runs as SYSTEM, reads the firmware, the app connects without admin, and History names the program behind each change |
 | Lenovo Vantage: one-click pause and exact resume of its background services; power-mode changes made outside LOQsmith are logged | Working on hardware: both services paused (disabled and stopped, read back), after which mode and fan changes go through |
 | Automatic profiles: rules for "on battery", "plugged in" and "while this game runs" that change power mode, fans, battery mode, keyboard light and refresh rate, and put things back afterwards | Working on hardware: unplugging applied the battery rule about 4 s later and plugging in put every setting back, each change in History with the rule's name. Game rules tested in simulation |
 | Game library: games from Steam, Epic Games, GOG and Ubisoft Connect plus your own, with Play and one-click game profiles | Built and tested (simulated launchers); first run on hardware pending |
-| Performance overlay: CPU/GPU temperature, clocks, GPU power and load, power mode; click-through, optional auto-show while a game runs | Working on hardware. Auto-show while a game runs: tested in simulation |
+| Performance overlay: CPU/GPU temperature, GPU power, clock and load, power mode; click-through, optional auto-show while a game runs | Working on hardware. Auto-show while a game runs: tested in simulation |
 | FPS counter in the overlay: frame rate, 1% low and a frame-time graph, measured by Intel's PresentMon without touching the game | Working on hardware: the service starts PresentMon when asked, returns live frame rates for a desktop program, and stops it about 10 s after the last request. Accuracy in a game, and Vulkan and OpenGL games, not checked yet |
 | Service runs its own protected copy of Python and checks its own folder permissions at startup | Working on hardware: runs from its own folder in `C:\Program Files\LOQsmith`, and its own check reports only administrators can change it |
 | Setup program: installs, updates and removes LOQsmith without Python, and goes back to the old version if the new one does not start | Installing works on hardware: it took over from the script's installation in 37 seconds, the new service passed its checks, the app runs without admin rights, and both were running again within a minute of a restart. Updating to a newer setup program, going back and removing: tested on a simulated PC with every step failing once, and done for real on a Windows machine at GitHub; first time on a LOQ pending |
@@ -96,12 +97,12 @@ once.
 ### With the setup program
 
 It brings everything it needs, so the PC needs no Python. There is no public release yet:
-[build it](#building-the-setup-program), then start `LOQsmith-Setup-0.12.0.exe`. Windows
+[build it](#building-the-setup-program), then start `LOQsmith-Setup-0.13.0.exe`. Windows
 warns that the publisher is unknown, because LOQsmith is not signed yet. If you did not build
 the file yourself, compare its SHA-256 with the published one first:
 
 ```powershell
-Get-FileHash .\LOQsmith-Setup-0.12.0.exe
+Get-FileHash .\LOQsmith-Setup-0.13.0.exe
 ```
 
 - **Updating**: start the newer setup program. Each version gets a folder of its own, so the
@@ -151,16 +152,21 @@ pip install -r requirements.txt     # adds PySide6
 
 - The tray icon shows the current mode in Lenovo's colours: **Q** blue, **B** white,
   **P** red, **C** purple. It follows Fn+Q.
-- **Left-click** opens the quick panel: power modes, fan curves (Lenovo / Cool / Max),
-  live CPU/GPU temperature and GPU power, and **Restore all**.
+- **Left-click** opens the quick panel: your laptop as a see-through drawing with live
+  gauges (CPU and GPU temperature, GPU power, battery charge), the power modes, fan curves
+  (Lenovo / Cool / Max) and **Restore all**.
+- Panel, window, popups and overlay take on the colour of the power mode. LOQsmith draws all
+  of it itself, without picture files or downloads. To save battery, nothing keeps moving:
+  there is one short wave of light when the mode changes, and popups fade out. If Windows'
+  animation effects are switched off, neither happens.
 - **Right-click** for a menu: switch mode, restore, quit.
 - Lenovo Vantage keeps two background services running even with its window closed,
   and they can switch your settings back. While they run, changes are refused and the
-  panel offers **Pause Vantage**: it stops those two services until you click **Resume**
+  panel offers **Pause Vantage**: it stops those two services until you click **Resume it**
   (also in the right-click menu). Nothing is uninstalled; each service gets back exactly
   the start type it had, and every step is in History. "Allow changes anyway" is still
   there if you prefer to keep Vantage running.
-- Mode changes made outside LOQsmith (Fn+Q, Vantage) show up in History as "observed",
+- Mode changes made outside LOQsmith (Fn+Q, Vantage) show up in History as "Changed elsewhere",
   and so do battery-mode and keyboard-light changes (Fn+Space). A keyboard-light entry
   also records what Lenovo's lighting interface reports, so you can see that both agree.
 - The panel also switches the **battery** mode (Normal / Conserve / Rapid, with charge
@@ -176,13 +182,14 @@ pip install -r requirements.txt     # adds PySide6
 - The Custom-mode thermal watchdog runs inside the service, so it keeps working with
   the app closed. Without the service, it runs inside the app.
 - **Open LOQsmith** (panel button or right-click menu) opens the full window:
-  - **Dashboard**: live charts of CPU/GPU temperature and GPU power over the last 5 minutes.
-  - **Tuning**: sliders and dropdowns for CPU/GPU power and temperature limits. Each control
+  - **Dashboard**: the laptop with its gauges, warmer at the processor and the graphics chip
+    as they heat up, and charts of CPU/GPU temperature and GPU power over the last 5 minutes.
+  - **Tuning**: a slider or a few buttons for each CPU/GPU power and temperature limit. Each
     only offers values your firmware allows, and several changes are applied all-or-nothing.
-  - **Fans**: drag the 10 points of the fan curve. Lenovo's own curve is drawn as the minimum
-    and a point cannot go below it.
-  - **History**: every write attempt (applied, blocked, mismatch...) with a filter, and
-    **Restore all**.
+  - **Fans**: drag the 10 points of the fan curve, or move them with the arrow keys. Lenovo's
+    own curve is drawn as the minimum and a point cannot go below it.
+  - **History**: every write attempt in plain words: the setting, the change, whether it was
+    applied, refused or failed, and why. With a filter, and **Restore all**.
   - Closing the window keeps LOQsmith running in the tray.
 - With the service installed, the app runs without admin rights. Without it, the app
   offers to install the service or to restart itself as administrator (one UAC prompt).
@@ -202,10 +209,10 @@ The window's **Games** tab is the game library:
 - **Hide** removes a game from the list (Show hidden brings it back); Rescan looks again.
 
 The **performance overlay** is a small box in the top-left corner with the frame rate,
-CPU and GPU temperatures, clocks, GPU power and load, and the power mode, updated every second. It
+CPU and GPU temperatures, GPU power, clock and load, and the power mode, updated every second. It
 never takes focus and every click goes through it to the game. Switch it on from the tray
-menu (Performance overlay), or tick "Show the performance overlay while a game from this
-library runs" in the Games tab. It shows over games in borderless or windowed mode, which
+menu (Performance overlay), or tick "Show the performance overlay while I play" in the Games
+tab. It shows over games in borderless or windowed mode, which
 is how most games run on Windows 11; nothing that does not hook into a game can draw over
 exclusive fullscreen.
 
@@ -265,7 +272,7 @@ PowerShell. `loqsmith status` says which one is in use:
 python probe.py --getters          # full firmware capability dump to JSON
 .\loqsmith status
 .\loqsmith features                # firmware tunables per mode
-.\loqsmith sensors --watch 1       # live temps, clocks, GPU power
+.\loqsmith sensors --watch 1       # live temperatures, GPU power and clock
 .\loqsmith fps --watch 1           # frame rate of the program in front (--app game.exe)
 .\loqsmith watch                   # shows each mode change as you press Fn+Q
 .\loqsmith tune list               # tunable settings and allowed values

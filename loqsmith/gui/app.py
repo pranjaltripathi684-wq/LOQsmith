@@ -13,9 +13,10 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QPushButton, QSystemTrayIcon
 
 from .. import __version__, journal, package, safety
+from . import controls, icons, theme
 from .backend import Backend
 from .icons import mode_icon
 from .osd import Osd
@@ -27,6 +28,7 @@ POLL_OPEN_MS = 2000     # panel visible: live readings incl. GPU power
 POLL_CLOSED_MS = 5000   # panel hidden: mode + temperatures only (lets the dGPU sleep)
 RULES_MS = 2000         # automatic profiles: power source and running apps (cheap checks)
 OVERLAY_MS = 1000       # performance overlay showing: refresh every second
+QUIT_WAIT_MS = 3000     # how long quitting waits for a slow service
 
 
 def _relaunch_as_admin() -> bool:
@@ -112,6 +114,7 @@ class TrayApp(QObject):
         self._overlay_auto.connect(self.backend.set_overlay_auto)
         self._send_library.connect(self.backend.send_library)
         self.backend.state.connect(self.overlay.update_state)
+        self.backend.state.connect(self.osd.update_state)
         self.backend.library_state.connect(self.on_library)
         self.backend.game_running.connect(self.on_game_running)
         self.window = None
@@ -135,29 +138,38 @@ class TrayApp(QObject):
         self.panel.visibility_changed.connect(self.on_panel_visible)
 
         # tray
-        self.tray = None
+        self.tray = self.menu = None
         if use_tray and QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(mode_icon(None))
             self.tray.setToolTip("LOQsmith")
             self.tray.activated.connect(self.on_tray_activated)
-            self.tray.setContextMenu(self._build_menu())
+            self.menu = self._build_menu()
+            self.tray.setContextMenu(self.menu)
             self.tray.show()
 
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self._refresh)
+        self.timer.timeout.connect(lambda: self._ask("refresh", self._refresh))
         self.timer.start(POLL_CLOSED_MS)
         self._refresh.emit()
         # rules run all the time, whether or not a window is open
         self.rules_timer = QTimer(self)
-        self.rules_timer.timeout.connect(self._rules_tick)
+        self.rules_timer.timeout.connect(lambda: self._ask("rules", self._rules_tick))
         self.rules_timer.start(RULES_MS)
         self._send_rules.emit()
         self._send_library.emit()
+
+    def _ask(self, what: str, question: Signal) -> None:
+        """For the timers. While the service is slow, the last question of this kind may still
+        wait for its turn; one more would only make the queue longer."""
+        if what not in self.backend.waiting:
+            self.backend.waiting.add(what)
+            question.emit()
 
     # ---- tray ----------------------------------------------------------------------
 
     def _build_menu(self) -> QMenu:
         menu = QMenu()
+        controls.dress(menu, None)
         title = QAction(f"LOQsmith {__version__}", menu)
         title.setEnabled(False)
         menu.addAction(title)
@@ -165,7 +177,8 @@ class TrayApp(QObject):
         self.mode_actions = {}
         group = QActionGroup(menu)
         for key, text in MODES:
-            a = QAction(text, menu, checkable=True)
+            a = QAction(icons.menu_icon(key, theme.accent_of(key)), text, menu, checkable=True)
+            a.toggled.connect(lambda on, a=a: a.setFont(theme.body(13, 700 if on else 400)))
             a.triggered.connect(lambda _=False, k=key: self._set_mode.emit(k))
             group.addAction(a)
             menu.addAction(a)
@@ -186,7 +199,8 @@ class TrayApp(QObject):
         self.vantage_action.triggered.connect(self._toggle_vantage)
         self.vantage_action.setVisible(False)
         menu.addAction(self.vantage_action)
-        self.overlay_action = QAction("Performance overlay", menu, checkable=True)
+        self.overlay_action = QAction(icons.menu_icon("check", theme.OK, only_when_on=True),
+                                      "Performance overlay", menu, checkable=True)
         self.overlay_action.toggled.connect(lambda on: self.set_overlay(on))
         menu.addAction(self.overlay_action)
         menu.addSeparator()
@@ -262,7 +276,9 @@ class TrayApp(QObject):
             via = "  |  via service" if st.get("via_service") else "  |  admin mode"
             self.tray.setToolTip(f"LOQsmith: {str(name).title()}{via}  |  "
                                  f"CPU {s.get('cpu_temp_c', '?')}°C  GPU {s.get('gpu_temp_c', '?')}°C")
-            if name in getattr(self, "mode_actions", {}):
+        if self.menu:
+            controls.dress(self.menu, name)
+            if name in self.mode_actions:
                 self.mode_actions[name].setChecked(True)
         for a in [*getattr(self, "mode_actions", {}).values(),
                   *filter(None, [getattr(self, "restore_action", None)])]:
@@ -304,7 +320,7 @@ class TrayApp(QObject):
         w.request_backlight.connect(self._backlight)
         w.request_refresh.connect(self._refresh_rate)
         w.request_rules.connect(self._set_rules)
-        self.backend.automation_state.connect(w.automation_page.update_automation)
+        self.backend.automation_state.connect(w.update_automation)
         w.request_scan_games.connect(self._scan_games)
         w.request_add_game.connect(self._add_game)
         w.request_hide_game.connect(self._hide_game)
@@ -330,14 +346,19 @@ class TrayApp(QObject):
         self.window.raise_()
         self.window.activateWindow()
 
-    def quit(self) -> None:
+    def stop(self) -> bool:
+        """Take everything off the screen and end the worker thread. False if it still waits
+        for an answer of the service."""
         self.timer.stop()
         self.rules_timer.stop()
-        self.overlay.hide()
+        for w in (self.overlay, self.osd, self.panel, self.window, self.tray):
+            if w is not None:
+                w.hide()
         self.thread.quit()
-        self.thread.wait(3000)
-        if self.tray:
-            self.tray.hide()
+        return self.thread.wait(QUIT_WAIT_MS)
+
+    def quit(self) -> None:
+        self.stop()
         self.app.quit()
 
 
@@ -354,6 +375,22 @@ def _connect_service():
         return ServiceHardware(client)
     except Exception:  # noqa: BLE001
         return None
+
+
+def service_missing_box() -> tuple[QMessageBox, QPushButton]:
+    """What to show without a service, and its button "Restart as administrator"."""
+    box = QMessageBox(QMessageBox.Warning, "LOQsmith", "The LOQsmith service is not running")
+    box.setInformativeText(
+        "LOQsmith normally runs as a normal user and asks its small background "
+        "service to change the hardware.\n\n"
+        "To install it (Windows asks for admin rights itself):\n"
+        f"{package.install_steps()}\n\n"
+        "Or restart LOQsmith as administrator to control the hardware directly.")
+    restart = box.addButton("Restart as administrator", QMessageBox.AcceptRole)
+    box.addButton("Quit", QMessageBox.RejectRole)
+    controls.dress(box, None)
+    theme.dress_title_bar(box)
+    return box, restart
 
 
 def _answer(server: QLocalServer, tray: TrayApp) -> None:
@@ -398,6 +435,18 @@ def _single_instance(app: QApplication) -> QLocalServer | None:
     return server
 
 
+def run(app: QApplication, tray: TrayApp) -> int:
+    """Until the user quits, or Windows ends the session."""
+    code = app.exec()
+    if tray.timer.isActive():
+        tray.stop()
+    if tray.thread.isRunning():
+        # Python would now destroy the thread, and Qt ends a program with a crash for that.
+        # Nothing is lost by just leaving: the changes are the service's business.
+        os._exit(code)
+    return code
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv if argv is None else argv)
     _name_for_windows()
@@ -405,6 +454,7 @@ def main(argv=None) -> int:
     app.setApplicationName("LOQsmith")
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(mode_icon("balanced"))
+    app.styleHints().setColorScheme(Qt.ColorScheme.Dark)     # for the parts Windows draws
 
     hardware = None
     if sys.platform == "win32":
@@ -412,17 +462,9 @@ def main(argv=None) -> int:
         if hardware is None:
             journal.use_shared_state_if_installed()
         if hardware is None and not safety.is_admin():
-            box = QMessageBox(
-                QMessageBox.Warning, "LOQsmith service is not running",
-                "LOQsmith normally runs as a normal user and asks its small background "
-                "service to change the hardware. That service isn't running.\n\n"
-                "To install it (Windows asks for admin rights itself):\n"
-                f"{package.install_steps()}\n\n"
-                "Or restart LOQsmith as administrator to control the hardware directly.")
-            yes = box.addButton("Restart as administrator", QMessageBox.AcceptRole)
-            box.addButton("Quit", QMessageBox.RejectRole)
+            box, restart = service_missing_box()
             box.exec()
-            if box.clickedButton() is yes:
+            if box.clickedButton() is restart:
                 _relaunch_as_admin()
             return 0
 
@@ -439,7 +481,7 @@ def main(argv=None) -> int:
         tray.panel.show_near(None)
     elif os.environ.get("LOQSMITH_OPEN_PANEL"):
         tray.open_panel()
-    return app.exec()
+    return run(app, tray)
 
 
 if __name__ == "__main__":
