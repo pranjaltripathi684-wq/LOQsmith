@@ -4,7 +4,7 @@ Open-source, auditable hardware control for Lenovo LOQ laptops: a lightweight,
 transparent alternative to Lenovo Vantage and Legion Space, which Lenovo does not
 offer for LOQ Gen 9.
 
-**Status:** Windows prototype (v0.13.0). Developed and tested on a LOQ 15ARP9
+**Status:** Windows prototype (v0.13.1). Developed and tested on a LOQ 15ARP9
 (83JC, BIOS PQCN31WW, Ryzen 5 7235HS, RTX 3050 A Laptop GPU).
 
 ## Why another tool?
@@ -30,7 +30,7 @@ No ads, no account, no telemetry.
 | CPU power and temperature limits (Custom mode) | Working, validated against firmware limits |
 | GPU power (Custom mode) | Dynamic Boost works: driver limit 60 -> 65 W verified. TGP is stored but ignored by the driver on RTX 3050 A (see [docs](docs/LOQ-15ARP9-83JC-PQCN31WW.md)) |
 | Presets (`cool`, `max-gpu`) | Working |
-| Thermal watchdog for Custom mode | Working (simulated tests) |
+| Thermal watchdog for Custom mode | Working (simulated tests), also while LOQsmith's own files are damaged or locked, and after Windows restarted its WMI service |
 | Live sensors (CPU/GPU temperature, GPU power, clock and load) | Working |
 | Change journal + restore | Working, verified on hardware |
 | Fan curves (firmware `Fan_Set_Table`) | Working, verified on hardware (both fans): presets `cool`, `max` and custom 10-point curves, never slower than Lenovo's own curve |
@@ -97,12 +97,12 @@ once.
 ### With the setup program
 
 It brings everything it needs, so the PC needs no Python. There is no public release yet:
-[build it](#building-the-setup-program), then start `LOQsmith-Setup-0.13.0.exe`. Windows
+[build it](#building-the-setup-program), then start `LOQsmith-Setup-0.13.1.exe`. Windows
 warns that the publisher is unknown, because LOQsmith is not signed yet. If you did not build
 the file yourself, compare its SHA-256 with the published one first:
 
 ```powershell
-Get-FileHash .\LOQsmith-Setup-0.13.0.exe
+Get-FileHash .\LOQsmith-Setup-0.13.1.exe
 ```
 
 - **Updating**: start the newer setup program. Each version gets a folder of its own, so the
@@ -304,17 +304,20 @@ Uninstalling the service also resumes Vantage if LOQsmith paused it.
 ### How a write is protected
 
 1. The laptop and its BIOS must be ones LOQsmith was tested on (see above).
-2. The value is checked against the firmware's own min/max, allowed-value list or
+2. The journal must be writable: LOQsmith changes nothing that it could not record.
+3. The value is checked against the firmware's own min/max, allowed-value list or
    step. Invalid values are refused before anything is written.
-3. Conflicting Lenovo software is detected.
-4. The value before LOQsmith's first change is saved for `restore`.
-5. The value is written, read back and logged as `applied`, `mismatch`, `failed`,
+4. Conflicting Lenovo software is detected.
+5. The value before LOQsmith's first change is saved for `restore`.
+6. The value is written, read back and logged as `applied`, `mismatch`, `failed`,
    `blocked` or `noop`.
-6. `guard` switches Custom mode back to Balanced if the CPU (95 C) or GPU (85 C)
+7. `guard` switches Custom mode back to Balanced if the CPU (95 C) or GPU (85 C)
    stays hot for 3 readings.
 
 The journal and snapshot live in `C:\ProgramData\LOQsmith\`, or in
-`%LOCALAPPDATA%\LOQsmith\` if the service was never installed.
+`%LOCALAPPDATA%\LOQsmith\` if the service was never installed. If the snapshot is ever
+damaged, LOQsmith keeps it as `snapshot.json.damaged`, says so in History and starts a new one.
+`loqsmith restore --factory` still brings back the firmware's own values for Custom mode.
 
 ## Project layout
 

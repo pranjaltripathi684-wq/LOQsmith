@@ -185,7 +185,7 @@ def apply_preset(wmi: WmiClient, name: str, force: bool = False) -> list[dict]:
 
 def restore(wmi: WmiClient, force: bool = False, factory: bool = False) -> list[dict]:
     """Put back the values seen before LOQsmith's first change (or firmware defaults)."""
-    snap = (safety.load_snapshot() or {}).get("values", {})
+    snap = safety.originals(needed=not factory)
     lims = limits(wmi)
     targets = {}
     if factory:

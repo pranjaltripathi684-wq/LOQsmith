@@ -42,7 +42,11 @@ def set_mode_value(wmi: WmiClient, target: int, force: bool = False,
                        conflicts=conflicts, error=f"unexpected SetSmartFanMode inputs {params}")
         raise WmiError(f"SetSmartFanMode expects inputs {params}; refusing to guess")
 
-    safety.remember_original("power_mode", old)
+    try:
+        safety.remember_original("power_mode", old)
+    except OSError:                         # a full disk, or a program keeps the file locked
+        if action != "watchdog_revert":     # the laptop is too hot: that cannot wait
+            raise
     if old == target:
         return journal.record(action, "power_mode", old, target, old,
                               status="noop", conflicts=conflicts)

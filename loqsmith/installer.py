@@ -54,10 +54,12 @@ SCRIPT_LAYOUT = ("loqsmith", "tools", "runtime", "run_service.py")
 SCRIPT_APP = "loqsmith-tray.cmd"                # what its login shortcut starts
 
 # Every file LOQsmith keeps, so that "delete my data" can delete these and nothing else
-STATE_FILES = ("journal.jsonl", "snapshot.json", "fan_format.json", "service.log")
+STATE_FILES = ("journal.jsonl", "snapshot.json", "snapshot.json.damaged", "fan_format.json",
+               "service.log")
 VANTAGE_RECORD = "vantage_paused.json"          # stays if Vantage could not be resumed
 USER_FILES = ("rules.json", "automation_state.json", "library.json", "tray.log",
-              "journal.jsonl", "snapshot.json", "fan_format.json", VANTAGE_RECORD)
+              "journal.jsonl", "snapshot.json", "snapshot.json.damaged", "fan_format.json",
+              VANTAGE_RECORD)
 
 ANSWER_S = 60             # the new service must answer within this time ...
 FIRMWARE_S = 10           # ... and read the firmware this long after that
@@ -452,6 +454,7 @@ def delete_files(folder: Path, names) -> None:
         return
     for name in names:
         (folder / name).unlink(missing_ok=True)
+        (folder / f"{name}.tmp").unlink(missing_ok=True)      # a save that was cut short
     with contextlib.suppress(OSError):
         folder.rmdir()
 

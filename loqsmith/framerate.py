@@ -264,24 +264,12 @@ class Running:  # pragma: no cover - Windows only
             self._job.close()
 
 
-def _system32() -> Path:  # pragma: no cover - Windows only
-    import ctypes
-    from ctypes import wintypes
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    k32.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
-    k32.GetSystemDirectoryW.restype = wintypes.UINT
-    buf = ctypes.create_unicode_buffer(260)
-    if not k32.GetSystemDirectoryW(buf, len(buf)):
-        raise ctypes.WinError(ctypes.get_last_error())
-    return Path(buf.value)
-
-
 def stop_session() -> None:  # pragma: no cover - Windows only
     """A killed PresentMon leaves its ETW session running; end it with Windows' own tool
     (full path, fixed arguments). Fails harmlessly when there is no such session."""
     if sys.platform != "win32":
         return
-    subprocess.run([str(_system32() / "logman.exe"), "stop", SESSION, "-ets"],
+    subprocess.run([str(integrity.system32() / "logman.exe"), "stop", SESSION, "-ets"],
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, timeout=15, check=False,
                    creationflags=subprocess.CREATE_NO_WINDOW)

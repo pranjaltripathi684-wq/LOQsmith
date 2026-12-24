@@ -128,12 +128,11 @@ def verify(wmi: WmiClient, bios: str, force: bool = False) -> dict:
                            status=status, conflicts=conflicts,
                            error=f"tables changed: {changed}" if changed else None)
     if not changed:
-        VERIFIED.parent.mkdir(parents=True, exist_ok=True)
-        VERIFIED.write_text(json.dumps({
+        journal.write_json(VERIFIED, {
             "bios": bios,
             "time": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "values_unit_sample": values,
-        }, indent=2), encoding="utf-8")
+        })
     else:
         # The format is not what we think: leave Custom mode so the firmware's own
         # mode curve takes over, instead of running on a table we cannot trust.
@@ -182,9 +181,10 @@ def custom_rpm(wmi: WmiClient) -> list[int]:
 
 
 def baseline(wmi: WmiClient) -> list[int]:
-    """Lenovo's own Custom curve: the table seen before LOQsmith first changed it."""
-    snap = (safety.load_snapshot() or {}).get("values", {})
-    return list(snap.get("fan_table:1/1") or get_table(wmi, 1, 1)["fan"])
+    """Lenovo's own Custom curve: the table seen before LOQsmith first changed it. If that is
+    lost, the one in use, which is never below Lenovo's (see check_curve)."""
+    saved = safety.originals(needed=False).get("fan_table:1/1")
+    return list(saved or get_table(wmi, 1, 1)["fan"])
 
 
 def check_curve(levels: list[int], floor: list[int], max_level: int) -> None:

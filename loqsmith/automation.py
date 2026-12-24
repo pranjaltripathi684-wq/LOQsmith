@@ -38,6 +38,8 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
+from .journal import write_json
+
 SETTINGS = ("power_mode", "fans", "battery_mode", "keyboard_light", "refresh_rate")
 LABELS = {"power_mode": "Power mode", "fans": "Fans", "battery_mode": "Battery",
           "keyboard_light": "Keyboard light", "refresh_rate": "Refresh rate"}
@@ -212,15 +214,8 @@ def load_rules(path: Path) -> tuple[list[dict], list[str]]:
     return rules, problems
 
 
-def _write_json(path: Path, data) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def save_rules(path: Path, rules: list[dict]) -> None:
-    _write_json(path, {"version": 1, "rules": rules})
+    write_json(path, {"version": 1, "rules": rules})
 
 
 # ---- the engine -----------------------------------------------------------------------
@@ -486,4 +481,4 @@ class Store:
         save_rules(self.rules_path, rules)
 
     def save_state(self, engine: Engine) -> None:
-        _write_json(self.state_path, engine.state())
+        write_json(self.state_path, engine.state())

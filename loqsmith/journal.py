@@ -13,7 +13,7 @@ status values:
   observed  a change made by something else (Fn+Q, Vantage), seen by watch/guard
 
 action values: set_power_mode, enter_custom, set_feature, apply_preset,
-  restore, watchdog_revert, external_mode_change
+  restore, watchdog_revert, external_mode_change, originals_lost
 """
 import contextlib
 import contextvars
@@ -94,12 +94,33 @@ if _LEGACY.is_dir() and not STATE_DIR.exists() and not os.environ.get("LOQSMITH_
 OK_STATUSES = {"applied", "noop", "observed"}
 
 
+def write_json(path: Path, data) -> None:
+    """Save a file in one step: whatever happens, there is the old one or the new one. Written in
+    place, a power cut halfway would leave half a file."""
+    text = json.dumps(data, indent=2)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())            # else the new name can reach the disk before the content
+    os.replace(tmp, path)
+
+
+# Entries that could not be written yet, because the disk is full or a program keeps the file
+# locked (being allowed to read it is enough for that). Requests are refused meanwhile, see
+# safety.require_journal, so there are few. The limit is for a laptop LOQsmith was not tested on:
+# there, every refusal is an entry too.
+_waiting: list[bytes] = []
+MAX_WAITING = 1000
+
+
 def record(action: str, target: str, old=None, requested=None, readback=None,
            status: str = "applied", conflicts=None, error: str | None = None,
            source: str | None = None, **details) -> dict:
     """Append one entry. `details` adds extra facts (e.g. which interface was used);
-    they never replace the standard fields."""
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    they never replace the standard fields. If it cannot be written now, `flush` does it later:
+    the change it is about has been made, so this is no reason to report a failure."""
     entry = {
         "time": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "user": getpass.getuser(),
@@ -118,9 +139,25 @@ def record(action: str, target: str, old=None, requested=None, readback=None,
         entry.setdefault(key, value)
     if _REASON.get():
         entry.setdefault("reason", _REASON.get())
-    with JOURNAL.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, default=str) + "\n")
+    if len(_waiting) < MAX_WAITING:
+        _waiting.append((json.dumps(entry, default=str) + os.linesep).encode())
+    with contextlib.suppress(OSError):
+        flush()
     return entry
+
+
+def flush() -> None:
+    """Write the entries that are still waiting. Raises OSError while that is impossible."""
+    if not _waiting:
+        return
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with JOURNAL.open("a+b") as f:
+        if f.tell():                        # A power cut can leave half a line or zeros at the
+            f.seek(-1, os.SEEK_END)         # end. The next entry must not become a part of that.
+            if f.read(1) != b"\n":
+                f.write(b"\n")
+        f.write(b"".join(_waiting))
+    _waiting.clear()
 
 
 def status_of(entry: dict) -> str:
@@ -129,7 +166,18 @@ def status_of(entry: dict) -> str:
 
 
 def tail(n: int = 20) -> list[dict]:
+    """The last n entries, oldest first. A damaged line (see `flush`) is left out: it must not
+    hide the others, or stop the watchdog, which reads them too."""
     if not JOURNAL.exists():
         return []
-    lines = JOURNAL.read_text(encoding="utf-8").splitlines()[-n:]
-    return [json.loads(line) for line in lines if line.strip()]
+    entries: list[dict] = []
+    for line in reversed(JOURNAL.read_text(encoding="utf-8", errors="replace").splitlines()):
+        if len(entries) == n:
+            break
+        try:
+            entry = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(entry, dict):
+            entries.append(entry)
+    return entries[::-1]

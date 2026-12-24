@@ -13,7 +13,7 @@ def restore_all(wmi: WmiClient, bios: str, force: bool = False,
                 factory: bool = False) -> list[dict]:
     """Fan table (if the format is verified), tunables, then the original power mode."""
     results = []
-    snap = (safety.load_snapshot() or {}).get("values", {})
+    snap = safety.originals(needed=not factory)
     if "fan_table:1/1" in snap and not factory and fans.is_verified(bios):
         if power.get_mode(wmi) != power.CUSTOM:
             results.append(power.set_mode_value(wmi, power.CUSTOM, force, action="restore"))

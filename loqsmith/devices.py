@@ -247,9 +247,9 @@ def set_value(key: str, value, wmi, drv, sup: dict, force: bool = False,
                           conflicts=conflicts, **details)
 
 
-def restore(wmi, drv, sup: dict, force: bool = False) -> list[dict]:
+def restore(wmi, drv, sup: dict, force: bool = False, factory: bool = False) -> list[dict]:
     """Put back each control's value from before LOQsmith first changed it."""
-    snap = (safety.load_snapshot() or {}).get("values", {})
+    snap = safety.originals(needed=not factory)
     results = []
     for key in TARGETS:
         if key not in snap or not supported(sup, key):

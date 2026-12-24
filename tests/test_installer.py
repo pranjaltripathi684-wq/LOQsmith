@@ -561,9 +561,21 @@ class TestUninstall(Base):
         self.assertEqual(self.uninstall(pc, delete_data=True), installer.OK)
         self.assertEqual(list(mine.parent.iterdir()), [mine])
 
+    def test_deletes_what_a_power_cut_left_behind(self):
+        pc = self.with_data()
+        for folder in (pc.state, *pc.user_folders):
+            for name in ("snapshot.json.tmp", "vantage_paused.json.tmp", "rules.json.tmp",
+                         "snapshot.json.damaged"):
+                if name != "rules.json.tmp" or folder != pc.state:
+                    write(folder / name, "x")
+        self.assertEqual(self.uninstall(pc, delete_data=True), installer.OK)
+        for folder in (pc.state, *pc.user_folders):
+            self.assertFalse(folder.exists(), folder)
+
     def test_every_file_loqsmith_writes_is_known(self):
         from loqsmith import automation, fans, journal, library, safety, vantage
-        names = {journal.JOURNAL.name, safety.SNAPSHOT.name, fans.VERIFIED.name, vantage.RECORD}
+        names = {journal.JOURNAL.name, safety.SNAPSHOT.name, fans.VERIFIED.name, vantage.RECORD,
+                 safety.SNAPSHOT.name + safety.DAMAGED}
         self.assertLessEqual(names, {*installer.STATE_FILES, installer.VANTAGE_RECORD})
         self.assertLessEqual({*names, automation.RULES_FILE, automation.STATE_FILE,
                               library.LIBRARY_FILE, "tray.log"}, set(installer.USER_FILES))

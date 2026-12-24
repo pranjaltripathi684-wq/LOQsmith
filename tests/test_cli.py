@@ -58,6 +58,12 @@ class TestThroughService(CliBase):
         self.assertIn("through the LOQsmith service (no admin needed)", out)
         self.assertIn("Power mode : balanced", out)
 
+    def test_status_with_damaged_originals(self):
+        safety.SNAPSHOT.write_bytes(b"\0" * 300)
+        out = self.run_cli("status")
+        self.assertIn("Power mode : balanced", out)
+        self.assertIn("Snapshot   : damaged", out)
+
     def test_backlight_goes_through_the_lighting_interface(self):
         out = self.run_cli("backlight", "1")
         self.assertIn("[applied]", out)
@@ -119,6 +125,12 @@ class TestDirectAndAdmin(CliBase):
     def test_direct_mode_says_so(self):
         self.assertIn("direct firmware access (admin terminal)",
                       self.run_cli("status", hw=self.hw))
+
+    def test_direct_mode_says_when_the_journal_could_not_be_written(self):
+        # there is no service that could try again later
+        with mock.patch.object(journal, "flush", side_effect=OSError(28, "No space left on device")):
+            message = self.exit_message("mode", "set", "quiet", hw=self.hw)
+        self.assertIn("No space left on device", message)
 
     def test_no_service_and_no_admin_explains_the_one_time_install(self):
         with mock.patch.object(cli, "_service", return_value=None), \
