@@ -303,7 +303,7 @@ class TestPanelButtons(HardwareBase):
         self.assertTrue(wait_for(self.app, lambda: self.tray.state.get("conflicts")))
         self.assertTrue(self.panel.banner.isVisibleTo(self.panel))
         self.assertFalse(self.panel.paused_row.isVisibleTo(self.panel))
-        self.panel.pause_btn.click()
+        self.panel.banner.pause_btn.click()
         self.assertTrue(wait_for(self.app, lambda: self.tray.state.get("vantage_paused")
                                  and not self.tray.state.get("conflicts")))
         self.assertFalse(self.panel.banner.isVisibleTo(self.panel))

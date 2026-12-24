@@ -12,7 +12,7 @@ always need an admin terminal: `features` and `fan show --raw`.
 
 Read-only:
   loqsmith status
-  loqsmith sensors --watch 1         live temps, clocks, GPU power
+  loqsmith sensors --watch 1         live temperatures, GPU power and clock
   loqsmith fps --watch 1             frame rate of the program in front (--app game.exe:
                                      of that program, whatever is in front)
   loqsmith watch                     press Fn+Q, see each mode's number
@@ -176,7 +176,7 @@ def cmd_sensors(s: Session, args):
             r = s.hw.state(gpu_details=not args.no_gpu)["sensors"]
             nv = r.get("nvidia") or {}
             line = (f"{time.strftime('%H:%M:%S')}  CPU {r.get('cpu_temp_c')}C "
-                    f"{r.get('cpu_freq_mhz')}MHz | GPU {r.get('gpu_temp_c')}C")
+                    f"| GPU {r.get('gpu_temp_c')}C")
             if nv:
                 line += (f" {nv.get('power.draw')}W/{nv.get('power.limit')}W "
                          f"{nv.get('clocks.gr')}MHz load {nv.get('utilization.gpu')}%")

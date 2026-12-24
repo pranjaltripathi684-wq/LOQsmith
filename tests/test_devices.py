@@ -503,7 +503,8 @@ class TestDisplay(unittest.TestCase):
 try:
     from PySide6.QtCore import QMetaObject, QRect, Qt
     from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
-    from loqsmith.gui.app import TrayApp
+    from loqsmith.gui import theme
+    from loqsmith.gui.app import TrayApp, service_missing_box
     from loqsmith.gui.backend import Backend
 except ImportError:  # pragma: no cover
     QApplication = None
@@ -575,6 +576,34 @@ class TestPanelAndWindow(HardwareBase):
         self.assertFalse(self.tray.osd.isVisible())
         self.assertFalse(self.fw.rapid)
 
+    def test_the_tray_menu_shows_the_mode_and_its_colour(self):
+        menu = self.tray._build_menu()
+        self.addCleanup(menu.deleteLater)
+        words = [a.text() for a in menu.actions() if a.text()]
+        self.assertEqual(words[1:5], ["Quiet", "Balanced", "Performance", "Custom"])
+        self.assertEqual(words[-1], "Quit LOQsmith")
+        self.assertFalse(any(a.icon().isNull() for a in self.tray.mode_actions.values()))
+        self.tray.menu = menu
+        for name in ("custom", "quiet"):
+            self.tray.on_state({**self.tray.state, "mode_name": name})
+            self.assertEqual([k for k, a in self.tray.mode_actions.items() if a.isChecked()], [name])
+            self.assertEqual(menu.property("mode"), name)
+            self.assertIn(theme.ACCENTS[name], menu.styleSheet())
+            self.assertTrue(self.tray.mode_actions[name].font().bold())
+        self.assertFalse(self.tray.mode_actions["custom"].font().bold())
+        self.assertFalse(menu.grab().isNull())
+        self.tray.on_state({**self.tray.state, "read_only": "not tested"})
+        self.assertFalse(any(a.isEnabled() for a in self.tray.mode_actions.values()))
+
+    def test_the_message_without_a_service_says_what_to_do(self):
+        box, restart = service_missing_box()
+        self.addCleanup(box.deleteLater)
+        self.assertIn("service", box.text())
+        self.assertIn("install", box.informativeText())
+        self.assertEqual({b.text() for b in box.buttons()}, {"Restart as administrator", "Quit"})
+        self.assertEqual(restart.text(), "Restart as administrator")
+        self.assertFalse(box.grab().isNull())
+
     # ---- panel sizing (v0.7 squeezed rows once Battery and Screen were added) --------
 
     def _all_sections_showing(self):
@@ -645,23 +674,24 @@ class TestPanelAndWindow(HardwareBase):
     def test_device_tab(self):
         self.tray.open_full_window()
         win = self.tray.window
-        self.assertTrue(wait_for(self.app, lambda: win.dev_locks["win_key_lock"].isEnabled()))
-        win.dev_locks["win_key_lock"].click()
+        page, log = win.device_page, win.history_page
+        self.assertTrue(wait_for(self.app, lambda: page.locks["win_key_lock"].isEnabled()))
+        page.locks["win_key_lock"].click()
         self.assertTrue(wait_for(self.app, lambda: self.wmi.winkey == 1))
         # The buttons are off until a change is read back and journalled, and a click on a
         # disabled button is lost: wait for them before the next click and before History.
-        self.assertTrue(wait_for(self.app, lambda: win.dev_backlight[1].isEnabled()))
-        win.dev_backlight[1].click()
+        self.assertTrue(wait_for(self.app, lambda: page.backlight.buttons[1].isEnabled()))
+        page.backlight.buttons[1].click()
         self.assertTrue(wait_for(self.app, lambda: self.fw.kb == 1))
-        self.assertTrue(wait_for(self.app, lambda: win.dev_backlight[1].isEnabled()))
+        self.assertTrue(wait_for(self.app, lambda: page.backlight.buttons[1].isEnabled()))
         # History says how the light was set and what the lighting interface reports
-        win.tabs.setCurrentWidget(win.history_page)
-        win.reload_history()
-        notes = [win.table.item(i, 5).text() for i in range(win.table.rowCount())]
-        self.assertTrue(any("lighting interface reports 1" in n and "set through Lenovo's"
+        win.tabs.setCurrentWidget(log)
+        notes = [log.table.item(i, 4).text() for i in range(log.table.rowCount())]
+        self.assertTrue(any("lighting interface reports 1" in n and "et through Lenovo's"
                             in n for n in notes), notes)
-        self.assertTrue(wait_for(self.app, lambda: set(win.screen_buttons) == {60, 75, 100, 120, 144}))
-        win.screen_buttons[120].click()
+        self.assertTrue(wait_for(self.app, lambda: set(page.screen.buttons)
+                                 == {60, 75, 100, 120, 144}))
+        page.screen.buttons[120].click()
         self.assertTrue(wait_for(self.app, lambda: self.api.hz["\\\\.\\DISPLAY1"] == 120))
 
 

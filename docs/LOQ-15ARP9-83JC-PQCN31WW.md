@@ -36,7 +36,7 @@ correctly.
 | Fn+Q events | `LENOVO_GAMEZONE_THERMAL_MODE_EVENT` (`mode`) |
 | CPU / GPU temperature | `GetCPUTemp` / `GetGPUTemp` in C (live) |
 | NVIDIA power limit | `nvidia-smi` reports `power.limit` as N/A on this GPU; power draw works |
-| CPU frequency | `GetCpuFrequency` = 0x109A109A (two 16-bit halves, both 4250 MHz). Same value in every read so far; may be max boost rather than live clock (unconfirmed) |
+| CPU frequency | `GetCpuFrequency` = 0x109A109A (two 16-bit halves, both 4250 MHz). **Not a live clock**: on 24 Dec 2026, read through the installed service, it was the same at 66 and 67 C idle and at 72 C with one core busy, as in every read before. So LOQsmith no longer shows it |
 | Fan RPM | **Not via GameZone**: `GetFanCount`, `GetFan1Speed` and `GetFan2Speed` all return 0 |
 | Fan curves | `LENOVO_FAN_METHOD.Fan_Get_Table(FanID, SensorID)` / `Fan_Set_Table(FanTable)`; 15 tables (2 fans x 3 sensors x 5 modes), 10 points each, max 4800 RPM (4300 in extreme) |
 | Keyboard light | White backlight: `LENOVO_LIGHTING_METHOD.Get/Set_Lighting_Current_Status(Lighting_ID=0, ...)`, 3 brightness levels |

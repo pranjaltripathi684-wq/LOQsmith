@@ -95,6 +95,12 @@ class TestThroughService(CliBase):
         self.assertIn("Lenovo's curve (the minimum)", out)
         self.assertIn("fan show --raw", out)
 
+    def test_sensors_without_a_cpu_clock(self):
+        """The firmware's CPU clock is the same number at any load, so it is no reading."""
+        out = self.run_cli("sensors", "--no-gpu")
+        self.assertRegex(out, r"CPU \d+C \| GPU \d+C")
+        self.assertNotIn("MHz", out)
+
     def test_unknown_setting_is_refused_before_asking_the_service(self):
         self.assertIn("unknown setting 'turbo'", self.exit_message("tune", "set", "turbo", "5"))
 
