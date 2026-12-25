@@ -28,7 +28,7 @@ except ImportError:
     print("pywin32 is not installed")
     sys.exit(77)
 
-from loqsmith import installer, integrity, package  # noqa: E402
+from loqsmith import framerate, installer, integrity, package  # noqa: E402
 
 NEW = Path(r"C:\Program Files\LOQsmith & friends\versions\0.11.0")
 
@@ -50,8 +50,7 @@ def folders(pc, tmp) -> None:
     links = (pc.start_menu, pc.login, pc.old_login)
     assert len({p.parent for p in links}) == 3, links
     assert pc.start_menu.parent.is_dir() and pc.login.parent.is_dir(), links
-    for tool in ("icacls.exe", "logman.exe"):
-        assert (pc.system32 / tool).is_file(), tool
+    assert (pc.system32 / "icacls.exe").is_file()
 
 
 def missing_folders(pc, tmp) -> None:
@@ -171,9 +170,13 @@ def programs(pc, tmp) -> None:
         for p in running.values():
             assert p.stdout.readline().strip() == b"up"
         assert {p for p, _ in pc._programs(pc.app, None)} == {running["old"].pid, running["new"].pid}
-        commands = []
+        sessions = []
+
+        def stop_session():                                      # not the real one either
+            sessions.append([n for n, p in running.items() if p.poll() is None])
+            raise PermissionError("no reason to go back to the old version")
+        framerate.stop_session = stop_session
         pc._task = lambda: None                                  # not the real scheduled task
-        pc._run = lambda *command, **_: commands.append(command)
         pc._wait_until_gone, wait = lambda *a: wait(*a[:2], 1), pc._wait_until_gone
         order = []
         for step in ("_may_end_services", "_programs"):
@@ -193,7 +196,8 @@ def programs(pc, tmp) -> None:
         # Windows forgets a program's path a moment before it has ended and let go of its files
         assert ended == [True], "still there"
         assert [n for n, p in running.items() if p.poll() is None] == ["uninstaller", "new"]
-        assert commands[0][1:] == ("stop", "LOQsmith_FPS", "-ets"), commands
+        # an ended PresentMon leaves its session running, so that comes last
+        assert sessions == [["uninstaller", "new"]], sessions
         pc.stop_service(new)
         assert ended == [True, True], "still there"
         assert [n for n, p in running.items() if p.poll() is None] == ["uninstaller"]

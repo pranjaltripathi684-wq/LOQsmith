@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """Phase 2 everyday controls: battery charge mode, Fn / Win-key / touchpad lock, keyboard
 backlight (Energy Management driver + GameZone WMI, both simulated) and the built-in
 screen's refresh rate (Windows display API, simulated)."""

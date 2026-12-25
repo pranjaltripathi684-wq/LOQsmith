@@ -451,7 +451,7 @@ class Backend(QObject):
 
     @Slot(bool)
     def set_fps_wanted(self, on: bool) -> None:
-        """While on, the service runs PresentMon; it stops 10 s after the last request."""
+        """While on, the service runs PresentMon; it stops 30 s after the last request."""
         self.fps_wanted = on
 
     # ---- full window -----------------------------------------------------------------

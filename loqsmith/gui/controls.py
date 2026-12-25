@@ -7,6 +7,7 @@ and focus order work as everywhere in Windows. Each takes its accent from the wi
 in (dress). Who moves through the app with the Tab key sees a white ring around the control
 that has the focus.
 """
+import contextlib
 import math
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
@@ -158,6 +159,13 @@ class _Look:
         super().focusOutEvent(e)
         self.update()
 
+    def focusNextPrevChild(self, forward: bool) -> bool:  # noqa: N802
+        """Qt also calls this when a control that has the focus is switched off, and the next
+        one gets it as if Tab had been pressed. After a click, nobody asked for that."""
+        if not self.isEnabled() and not self.keyboard:
+            return False
+        return super().focusNextPrevChild(forward)
+
     def draw_focus(self, p: QPainter, rect: QRectF, radius: float) -> None:
         if self.keyboard:
             p.setBrush(Qt.NoBrush)
@@ -169,6 +177,31 @@ def _painter(widget: QWidget) -> QPainter:
     p = QPainter(widget)
     p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
     return p
+
+
+class KeptFocus:
+    """While a change runs, a window switches its controls off, and the focus moves on: Space
+    would then press something else. This leaves the focus nowhere for that time and gives it
+    back afterwards, unless the user has chosen another place."""
+
+    def __init__(self, window: QWidget):
+        self._window, self._taken = window, None
+
+    def switch(self, busy: bool, controls) -> None:
+        """`controls` is called to switch them off (busy) or on again."""
+        had = self._window.focusWidget()
+        framed = getattr(had, "keyboard", False)
+        controls()
+        now = self._window.focusWidget()
+        if busy and had is not None and now is not had:
+            self._taken = had, framed
+            if now is not None:
+                now.clearFocus()
+        elif not busy and self._taken:
+            (owner, framed), self._taken = self._taken, None
+            with contextlib.suppress(RuntimeError):              # rebuilt meanwhile: it is gone
+                if now is None and owner.isEnabled() and owner.isVisibleTo(self._window):
+                    owner.setFocus(Qt.TabFocusReason if framed else Qt.OtherFocusReason)
 
 
 # ---- buttons -------------------------------------------------------------------------------

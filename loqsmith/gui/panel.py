@@ -131,6 +131,7 @@ class QuickPanel(QWidget):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self._shown_at = 0.0
         self.read_only: str | None = None      # why changes are off (laptop not tested)
+        self._focus = controls.KeptFocus(self)
         self.last_auto_hide = 0.0
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setFixedWidth(PANEL_WIDTH)
@@ -304,6 +305,9 @@ class QuickPanel(QWidget):
 
     @Slot(bool)
     def set_busy(self, busy: bool) -> None:
+        self._focus.switch(busy, lambda: self._allow(busy))
+
+    def _allow(self, busy: bool) -> None:
         for b in [*self.mode_buttons.values(), *self.fan_buttons.values(), self.restore_btn,
                   self.banner.pause_btn, *self.battery_buttons.values()]:
             b.setEnabled(not busy and not self.read_only)

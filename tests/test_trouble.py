@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -30,6 +31,7 @@ from loqsmith.service.client import ServiceHardware  # noqa: E402
 from loqsmith.wmi_client import WmiClient, WmiError  # noqa: E402
 
 BALANCED, QUIET = power.MODES["balanced"], power.MODES["quiet"]
+search = safety.running_conflicts        # the real one: the shared test base replaces it
 DAMAGE = {"nothing": b"", "zeros": b"\0" * 300, "half of it": b'{"taken": "2026-12-21T10:00:00", "val',
           "other text": b"\xff\xfe\x80 not ours", "a list": b"[1, 2]", "no values": b'{"taken": "x"}',
           "wrong values": b'{"values": [1]}'}
@@ -126,6 +128,59 @@ class TestNvidiaTool(TroubleBase):
         self.assertEqual(st["sensors"]["cpu_temp_c"], 50)    # the rest is there
 
 
+class TestNvidiaToolIsSlow(TroubleBase):
+    """It normally answers in 0.1 s, but while a game loads it can need seconds, and with the
+    graphics driver in trouble it may hang for good. Up to 0.13.1 everything waited for it: the
+    watchdog, every change and the frame rate."""
+
+    def setUp(self):
+        super().setUp()
+        self.answers, self.runs = threading.Event(), []
+        self.addCleanup(self.answers.set)                    # so that its thread can end
+
+        def nvidia():
+            self.runs.append(len(self.runs) + 1)
+            number = self.runs[-1]
+            self.answers.wait(5)
+            return {"power.draw": f"{number}.0"}
+        patch = mock.patch.object(sensors, "nvidia", nvidia)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def watts(self):
+        gpu = self.svc.state(gpu_details=True)["sensors"]["nvidia"]
+        return gpu and gpu["power.draw"]
+
+    def test_nobody_waits_for_it_and_least_of_all_the_watchdog(self):
+        self.hot_in_custom_mode()
+        start = time.monotonic()
+        for _ in range(3):                                   # the app asks all the time
+            self.assertIsNone(self.watts())
+            self.rounds(1)
+        self.assertEqual(self.wmi.mode, BALANCED)
+        self.assertLess(time.monotonic() - start, 2)
+        self.assertEqual(self.runs, [1])                     # and never two at the same time
+
+    def test_the_newest_answer_is_shown_but_no_old_one(self):
+        self.answers.set()
+        self.assertEqual([self.watts(), self.watts()], ["1.0", "2.0"])
+        self.answers.clear()
+        self.assertEqual([self.watts(), self.watts()], ["2.0", "2.0"])
+        with mock.patch.object(sensors.GpuDetails, "KEEP_S", 0):         # some time later
+            self.assertIsNone(self.watts())
+        self.answers.set()
+        deadline = time.monotonic() + 5
+        while self.watts() in (None, "2.0"):                 # it answers again
+            self.assertLess(time.monotonic(), deadline)
+        self.assertEqual(self.svc.state()["sensors"].get("nvidia", "not asked"), "not asked")
+
+    def test_odd_answers_take_nothing_else_with_them(self):
+        """An empty one used to be an error for the whole reading, temperatures included."""
+        with mock.patch.object(sensors, "nvidia", side_effect=[IndexError("empty"), None,
+                                                               {"power.draw": "3.0"}]):
+            self.assertEqual([self.watts() for _ in range(3)], [None, None, "3.0"])
+
+
 @unittest.skipUnless(sys.platform == "win32", "Windows only")
 class TestSystemFolder(unittest.TestCase):
     def test_windows_says_where_it_is(self):
@@ -134,6 +189,27 @@ class TestSystemFolder(unittest.TestCase):
             folder = integrity.system32()
         self.assertTrue((folder / "kernel32.dll").is_file(), folder)
         self.assertEqual(folder.name.lower(), "system32")
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows only")
+class TestSearchForLenovosSoftware(unittest.TestCase):
+    """Before every change, and every 10 s for the app. Up to 0.13.1 it went through Windows' WMI,
+    which took 1 to 2 s while a game was running (25 Dec 2026), and the watchdog waited too."""
+
+    def test_works_without_wmi(self):
+        with mock.patch.object(safety, "CONFLICT_PATTERNS", ("rpcss",)), \
+                mock.patch("win32com.client.Dispatch", side_effect=OSError("WMI does not answer")):
+            found = search()                                 # that one runs on every Windows
+        self.assertEqual([entry[-8:] for entry in found], [" (RpcSs)"])
+
+    def test_only_what_is_running_counts(self):
+        rows = [("LenovoVantageService", "Critical Service", 4), ("Spooler", "Print Spooler", 4),
+                ("ImControllerService", "System Interface Foundation Service", 3),       # stopping
+                ("SomeService", "Legion Space Helper", 4)]
+        services = [dict(zip(("ServiceName", "DisplayName", "CurrentState"), row)) for row in rows]
+        with mock.patch("win32service.EnumServicesStatusEx", return_value=services):
+            self.assertEqual(search(), ["Critical Service (LenovoVantageService)",
+                                        "Legion Space Helper (SomeService)"])
 
 
 # ---- damaged, locked and unsaved files --------------------------------------------------------
@@ -226,16 +302,16 @@ class TestHeatComesFirst(TroubleBase):
         self.assertEqual(journal.tail(1)[0]["action"], "watchdog_revert")
 
     def test_if_the_search_for_lenovo_software_fails(self):
-        safety.running_conflicts = mock.Mock(side_effect=OSError("WMI is damaged"))
+        safety.running_conflicts = mock.Mock(side_effect=OSError("Windows does not answer"))
         self.assert_cooled_down()
-        self.assertIn("WMI is damaged", str(journal.tail(1)[0]["conflicts"]))
+        self.assertIn("Windows does not answer", str(journal.tail(1)[0]["conflicts"]))
 
     def test_everyone_else_still_needs_both_checks(self):
         """What the watchdog may leave out, the buttons may not."""
         with mock.patch.object(safety, "remember_original", side_effect=OSError(28, "disk full")), \
                 self.assertRaises(OSError):
             self.hw.set_mode("quiet")
-        safety.running_conflicts = mock.Mock(side_effect=OSError("WMI is damaged"))
+        safety.running_conflicts = mock.Mock(side_effect=OSError("Windows does not answer"))
         with self.assertRaises(OSError):
             self.hw.set_mode("quiet")
         self.assertEqual(self.wmi.writes, [])

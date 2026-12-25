@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
+#
 # uninstall_service.ps1 - remove the LOQsmith service (Windows asks for admin rights).
 #   powershell -ExecutionPolicy Bypass -File .\scripts\uninstall_service.ps1 [-RemoveData]
 # Removes the service, its code and its copy of Python from Program Files.

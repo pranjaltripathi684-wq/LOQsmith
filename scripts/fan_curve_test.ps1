@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
+#
 # fan_curve_test.ps1 - does a custom fan curve really change the fans?
 # Applies the "max" preset (every point at 4800 RPM) for 30 s - you should HEAR the fans
 # spin up - then the "cool" preset, then restores Lenovo's curve and your original mode.

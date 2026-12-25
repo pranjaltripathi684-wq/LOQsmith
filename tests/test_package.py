@@ -75,7 +75,8 @@ class Base(unittest.TestCase):
 
     def pin(self, data=b"the real file", name="Thing", file="thing.zip"):
         return bp.Pin(name, "1.0", f"https://example.test/{file}", len(data),
-                      hashlib.sha256(data).hexdigest(), "MIT", "https://example.test")
+                      hashlib.sha256(data).hexdigest(), "MIT",
+                      ("https://example.test/source", "https://example.test/more-source"))
 
 
 class TestPins(unittest.TestCase):
@@ -283,8 +284,20 @@ class TestBuild(Base):
         for p in self.pins:
             self.assertIn({"name": p.name, "version": p.version, "url": p.url,
                            "sha256": p.sha256, "license": p.license}, data["components"])
-            self.assertIn(p.url, text)
+            for address in (p.url, *p.sources):
+                self.assertIn(address, text)
         self.assertNotIn(str(Path.home()), json.dumps(data))     # nothing personal
+
+    def test_the_source_code_of_qt_is_that_of_the_version_in_the_package(self):
+        """A link to a page with every version is not enough: the GPL asks for this one's."""
+        gpl = [p for p in bp.PINS if "GPL" in p.license]
+        self.assertEqual([p.name for p in gpl], ["PySide6-Essentials", "shiboken6"])
+        for p in gpl:
+            for source in p.sources:
+                self.assertRegex(source, rf"^https://download\.qt\.io/.+-src-{re.escape(p.version)}"
+                                         r"\.tar\.xz$")
+        # Qt itself is in there as well, not only what makes it usable from Python
+        self.assertTrue([s for s in gpl[0].sources if "/qt-everywhere-src-" in s])
 
 
 class TestPackageCheck(unittest.TestCase):

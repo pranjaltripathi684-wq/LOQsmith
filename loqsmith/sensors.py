@@ -10,6 +10,8 @@ Polling nvidia-smi can keep the dGPU awake, which costs battery.
 """
 import subprocess
 import sys
+import threading
+import time
 
 # Without this, every nvidia-smi run from the tray app (no console of its own)
 # pops up a console window for a moment.
@@ -73,14 +75,55 @@ def _driver_power_limit(exe: str) -> str | None:
     return None
 
 
-def read(wmi: WmiClient, include_nvidia: bool = True) -> dict:
+class GpuDetails:
+    """The answers of NVIDIA's tool, which runs beside everything else.
+
+    It normally needs 0.1 s, but seconds while a game loads, and with the graphics driver in
+    trouble it may hang for good. Nobody may wait for that, least of all the watchdog. So ask()
+    only starts it, and answer() gives the newest answer there is."""
+
+    WAIT_S = 0.5         # answer() waits until this long after ask(), not longer
+    KEEP_S = 10.0        # an older answer says nothing about now
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._done = threading.Event()
+        self._running = False
+        self._asked = self._answered = 0.0
+        self._answer: dict | None = None
+
+    def ask(self) -> None:
+        with self._lock:
+            if self._running:
+                return                   # never two at the same time
+            self._running, self._asked = True, time.monotonic()
+            self._done.clear()
+        threading.Thread(target=self._run, name="nvidia-smi", daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            answer = nvidia()
+        except Exception:  # noqa: BLE001 - e.g. an empty answer
+            answer = None
+        with self._lock:
+            if answer:
+                self._answer, self._answered = answer, time.monotonic()
+            self._running = False
+            self._done.set()
+
+    def answer(self) -> dict | None:
+        self._done.wait(max(0.0, self._asked + self.WAIT_S - time.monotonic()))
+        with self._lock:
+            old = time.monotonic() - self._answered > self.KEEP_S
+            return None if old else self._answer
+
+
+def read(wmi: WmiClient) -> dict:
+    """What the firmware says; the GPU's details come from GpuDetails."""
     freq = _get(wmi, "GetCpuFrequency")
-    data = {
+    return {
         "cpu_temp_c": _get(wmi, "GetCPUTemp"),
         "gpu_temp_c": _get(wmi, "GetGPUTemp"),
         # firmware packs two 16-bit MHz values; meaning of each half unconfirmed
         "cpu_freq_mhz": [freq >> 16, freq & 0xFFFF] if isinstance(freq, int) else None,
     }
-    if include_nvidia:
-        data["nvidia"] = nvidia()
-    return data

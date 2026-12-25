@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
+#
 # fan_test.ps1 - read the fan tables, then verify the write format without changing fan behaviour.
 # `fan verify` writes back exactly the values it just read and checks nothing changed.
 # Restores your original mode at the end. Takes about 20 seconds.

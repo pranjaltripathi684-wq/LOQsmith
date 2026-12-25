@@ -212,12 +212,14 @@ class TestMonitor(Base):
         self.assertEqual(r["status"], "waiting")
         self.assertIn("game.exe is not drawing", r["detail"])
 
-    def test_stops_10_seconds_after_the_last_request(self):
+    def test_stops_30_seconds_after_the_last_request(self):
+        """10 were too few: on 25 Dec 2026 a game kept the laptop so busy that the app asked
+        only every 11 to 26 seconds, and each new start cost it more values."""
         self.ask()
-        self.now += 9
+        self.now += 26
         self.assertFalse(self.monitor.stop_if_idle())
         self.ask()
-        self.now += 9
+        self.now += 29
         self.assertFalse(self.monitor.stop_if_idle())
         self.now += 1
         self.assertTrue(self.monitor.stop_if_idle())
@@ -229,7 +231,7 @@ class TestMonitor(Base):
 
     def test_does_not_start_again_until_the_old_session_is_gone(self):
         self.ask()
-        self.now += 11
+        self.now += fr.IDLE_STOP_S
         seen = []
         self.monitor._cleanup = lambda: seen.append((self.ask()["status"], len(self.started)))
         self.monitor.stop_if_idle()
@@ -272,7 +274,7 @@ class TestMonitor(Base):
 
     def test_checked_before_every_start(self):
         self.ask()
-        self.now += 11
+        self.now += fr.IDLE_STOP_S
         self.monitor.stop_if_idle()
         self.problem = ("wrong file", "changed since")
         self.assertEqual(self.ask()["status"], "off")
@@ -289,6 +291,34 @@ class TestMonitor(Base):
         self.until(lambda: self.monitor._state == "idle")
         self.assertEqual(len(self.cleanups), 1)
         self.assertEqual(self.started, [])
+
+    def test_tries_again_until_the_session_is_gone(self):
+        answers = [OSError("busy"), OSError("busy"), True]
+
+        def cleanup():
+            self.cleanups.append(self.monitor._state)
+            answer = answers.pop(0)
+            if answer is not True:
+                raise answer
+        self.monitor._cleanup = cleanup
+        self.ask()
+        self.now += fr.IDLE_STOP_S
+        with mock.patch.object(fr, "CLEANUP_PAUSES_S", (0, 0, 0)):
+            self.monitor.stop_if_idle()
+        self.assertEqual(self.cleanups, ["stopping"] * 3)    # nothing new may start meanwhile
+        self.assertEqual(self.monitor._state, "idle")
+        self.assertFalse([m for m in self.logged if "could not" in m], self.logged)
+
+    def test_a_session_that_stays_is_logged_and_stops_nothing(self):
+        self.monitor._cleanup = mock.Mock(side_effect=OSError("access denied"))
+        self.ask()
+        self.now += fr.IDLE_STOP_S
+        with mock.patch.object(fr, "CLEANUP_PAUSES_S", (0, 0)):
+            self.monitor.stop_if_idle()
+        self.assertEqual(self.monitor._cleanup.call_count, 3)
+        self.assertEqual(len([m for m in self.logged if "access denied" in m]), 1)
+        self.assertEqual(self.ask()["status"], "waiting")    # the next one replaces it
+        self.assertEqual(len(self.started), 2)
 
     def test_idle_stop_with_real_threads_and_time(self):
         with mock.patch.object(fr, "IDLE_STOP_S", 0.05):
@@ -374,6 +404,52 @@ class TestRealProcess(unittest.TestCase):
         text = b"".join(run.lines()).decode()
         self.assertIn("output_stdout", text)
         self.assertNotEqual(run.end(), 0)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows' event tracing")
+class TestSession(unittest.TestCase):
+    """Ending an event-tracing session on the real Windows, never one that is in use."""
+
+    def setUp(self):
+        self.name = f"LOQsmith_test_{os.getpid()}"
+        no_program = mock.patch.object(subprocess, "Popen", side_effect=AssertionError(
+            "a program needs time to start, and on a busy PC too much"))
+        no_program.start()
+        self.addCleanup(no_program.stop)
+
+    def start(self) -> int:
+        """Start a real one, as PresentMon does, and return Windows' error code."""
+        import ctypes
+        from ctypes import wintypes
+        start = ctypes.WinDLL("advapi32").StartTraceW
+        start.argtypes = [ctypes.POINTER(ctypes.c_uint64), wintypes.LPCWSTR, ctypes.c_void_p]
+        start.restype = wintypes.ULONG
+        properties = ctypes.create_string_buffer(120 + 2 * 1024)     # EVENT_TRACE_PROPERTIES, name
+        numbers = ctypes.cast(properties, ctypes.POINTER(ctypes.c_uint32))
+        for at, value in {0: len(properties), 10: 1, 11: 0x20000,    # clock, "has a session"
+                          12: 64, 13: 2, 14: 4, 16: 0x100,           # buffers, in real time
+                          29: 120}.items():
+            numbers[at] = value
+        return start(ctypes.byref(ctypes.c_uint64()), self.name, properties)
+
+    def test_there_is_none(self):
+        self.assertIs(fr.stop_session(self.name), False)
+
+    def test_a_running_one_is_ended(self):
+        code = self.start()
+        if code == 5:
+            self.skipTest("only administrators may start one")
+        self.assertEqual(code, 0)
+        self.assertIs(fr.stop_session(self.name), True)
+        self.assertIs(fr.stop_session(self.name), False)             # it is really gone
+
+    def test_what_windows_answers(self):
+        for code, gone in ((0, True), (234, True), (4201, False)):   # 234: ended, but it had
+            with mock.patch.object(fr, "_end_session", return_value=code):   # more to tell
+                self.assertIs(fr.stop_session(self.name), gone)
+        with mock.patch.object(fr, "_end_session", return_value=5), \
+                self.assertRaises(PermissionError):
+            fr.stop_session(self.name)
 
 
 class TestService(Base):
