@@ -60,7 +60,7 @@ class Pin:
     size: int
     sha256: str
     license: str
-    source: str
+    sources: tuple[str, ...]        # where the source code is
 
     @property
     def file(self) -> str:
@@ -68,31 +68,35 @@ class Pin:
 
 
 _PYPI = "https://files.pythonhosted.org/packages/"
+# Qt and PySide6 are under the GPL, which asks for the source code of exactly these versions.
+# With a new version, change these too and look whether they are really there.
+_QT = "https://download.qt.io/official_releases/"
+_PYSIDE_SOURCE = (_QT + "QtForPython/pyside6/PySide6-6.12.1-src/"
+                  "pyside-setup-everywhere-src-6.12.1.tar.xz")
+_QT_SOURCE = _QT + "qt/6.12/6.12.1/single/qt-everywhere-src-6.12.1.tar.xz"
 PINS = (
     Pin("Python", "3.14.11",
         "https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.zip",
         33_331_552, "3cc72b5a42e613a1927f9fcf8c595760164fb488ec86db37bda4d6c6f0e75d6e",
-        "PSF-2.0", "https://www.python.org/downloads/source/"),
+        "PSF-2.0", ("https://www.python.org/downloads/source/",)),
     Pin("pywin32", "312",
         _PYPI + "21/82/3bf86d2e2808902013132e1ce905a7da0da53790f3836c64bf44d55e24f3/"
         "pywin32-312-cp314-cp314-win_amd64.whl",
         7_024_157, "a4dd3a848290ef724347b19f301045831d8e802fa4464f491b98b1e0a081432e",
-        "PSF", "https://github.com/mhammond/pywin32"),
+        "PSF", ("https://github.com/mhammond/pywin32",)),
     Pin("PySide6-Essentials", "6.12.1",
         _PYPI + "6f/f0/8db372b4730d9a847edd7c1007f23a468e5ee529a322a2e7d26fc788186f/"
         "pyside6_essentials-6.12.1-cp310-abi3-win_amd64.whl",
         81_906_382, "b5b31abbf2d5c64e8b756d81b198744ef62b0a3c47f0e33ca87523fdd369a9ea",
-        "GPL-3.0-only (also offered under LGPL-3.0-only)",
-        "https://download.qt.io/official_releases/"),
+        "GPL-3.0-only (also offered under LGPL-3.0-only)", (_PYSIDE_SOURCE, _QT_SOURCE)),
     Pin("shiboken6", "6.12.1",
         _PYPI + "d7/6e/afda9ab9c5a148af65ac154815b1a857407e35c3b9a629bf08bceb308ff2/"
         "shiboken6-6.12.1-cp310-abi3-win_amd64.whl",
         1_284_082, "2f1946526681a6b18c5cb9bc3dd40c30d1eb1e074d5ae092ab05ecdd9b50b8ff",
-        "GPL-3.0-only (also offered under LGPL-3.0-only)",
-        "https://download.qt.io/official_releases/"),
+        "GPL-3.0-only (also offered under LGPL-3.0-only)", (_PYSIDE_SOURCE,)),
     # version, address and hash stay in one place: the module that checks and runs it
     Pin("PresentMon", framerate.VERSION, framerate.URL, framerate.SIZE, framerate.SHA256,
-        "MIT", "https://github.com/GameTechDev/PresentMon"),
+        "MIT", ("https://github.com/GameTechDev/PresentMon",)),
 )
 
 # The Qt parts the app loads (measured; package_check.py fails if one is missing).
@@ -280,8 +284,8 @@ def notices(pins, version: str) -> str:
              "This package also contains these programs, unchanged but without the parts",
              "LOQsmith does not use:", ""]
     for p in pins:
-        lines += [f"{p.name} {p.version}", f"  Licence: {p.license}", f"  Source:  {p.source}",
-                  f"  From:    {p.url}", ""]
+        lines += [f"{p.name} {p.version}", f"  Licence: {p.license}",
+                  *(f"  Source:  {address}" for address in p.sources), f"  From:    {p.url}", ""]
     lines += ["Python's licence is runtime\\LICENSE.txt. PySide6, shiboken6 and Qt are used under",
               "the GPL, version 3 (LICENSE.txt). The .spdx files in this folder list the parts",
               "they are made of. The other licences are in the folders here.", ""]

@@ -24,9 +24,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import build_package  # noqa: E402
 from loqsmith import __version__, machine  # noqa: E402
 from loqsmith.package import sha256_of  # noqa: E402
 
+HOME = "https://github.com/pranjaltripathi684-wq/LOQsmith"
 TRAILER = re.compile(r"^(Co-Authored-By|Signed-off-by): ", re.I)
 
 
@@ -66,15 +68,26 @@ def what_is_new(version: str, run) -> str:
         found = re.fullmatch(rf"LOQsmith v(?:{names}): (.+)", title)
         if found:
             text = "\n".join(line for line in body.splitlines() if not TRAILER.match(line))
-            return f"{found[1][0].upper()}{found[1][1:]}\n\n{unwrapped(text.strip())}\n\n"
+            return (f"## New in {version}\n\n{found[1][0].upper()}{found[1][1:]}\n\n"
+                    f"{unwrapped(text.strip())}\n\n")
     return ""
+
+
+def source_code() -> str:
+    """Where to get the source code of what is in the setup program under the GPL. That licence
+    wants this next to the download."""
+    addresses = dict.fromkeys(address for pin in build_package.PINS if "GPL" in pin.license
+                              for address in pin.sources)
+    return "\n".join(f"- [{address.rsplit('/', 1)[1]}]({address})" for address in addresses)
 
 
 def notes(version: str, run) -> str:
     setup = f"LOQsmith-Setup-{version}.exe"
     laptops = "; ".join(f"type {kind} with BIOS {' or '.join(sorted(versions))}"
                         for kind, versions in sorted(machine.TESTED.items()))
-    return f"""{what_is_new(version, run)}## Installing
+    return f"""LOQsmith controls a Lenovo LOQ laptop without Lenovo Vantage: power modes, power limits, fans, battery charging, keyboard light and refresh rate. It is free and open source, needs no account, and writes down every change it makes. [See what it can do]({HOME}#readme)
+
+{what_is_new(version, run)}## Installing
 
 1. Download `{setup}` below and run it. It also updates an older LOQsmith.
 2. It is not signed, so Windows may say that it does not know it. If you trust it, choose "More info" and "Run anyway".
@@ -87,6 +100,14 @@ To check the download, save the `.sha256` file next to it and run this in PowerS
 ```powershell
 (Get-FileHash .\\{setup}).Hash -eq (Get-Content .\\{setup}.sha256).Split()[0]
 ```
+
+## Source code
+
+LOQsmith's own is attached below. The setup program also contains parts of Qt and PySide6, which are under the GPL as well. This is their source code:
+
+{source_code()}
+
+The other programs in it, and all licences, are listed in the installed `licenses` folder.
 """
 
 

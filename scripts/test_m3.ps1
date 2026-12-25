@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
+#
 # test_m3.ps1 - one small, reversible Custom-mode test on real hardware.
 # Changes GPU TGP 50 -> 55 W (firmware allows 50/55/60/65), reads it back,
 # then restores everything. All output goes to m3_log.txt.

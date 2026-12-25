@@ -43,9 +43,11 @@ ARGS = ("--output_stdout", "--session_name", SESSION, "--stop_existing_session",
 # C:\Program Files\LOQsmith\tools\PresentMon.exe for the installed service
 EXE = Path(__file__).resolve().parent.parent / "tools" / "PresentMon.exe"
 
-IDLE_STOP_S = 10.0        # stop this long after the last request
+IDLE_STOP_S = 30.0        # stop this long after the last request. While a game uses the whole
+                          # processor, the app has needed up to 26 s for one round
 RETRY_S = 30.0            # after a failure, wait this long before trying again
 STARTING_S = 5.0          # how long "starting" is a fair answer
+CLEANUP_PAUSES_S = (0.5, 2.0, 5.0)     # its session could not be ended: try again after these
 STALE_S = 3.0             # no frame for this long: the program is not drawing
 FPS_WINDOW_MS = 1000.0
 LOW_WINDOW_MS = 20_000.0
@@ -264,15 +266,40 @@ class Running:  # pragma: no cover - Windows only
             self._job.close()
 
 
-def stop_session() -> None:  # pragma: no cover - Windows only
-    """A killed PresentMon leaves its ETW session running; end it with Windows' own tool
-    (full path, fixed arguments). Fails harmlessly when there is no such session."""
+def stop_session(name: str = SESSION) -> bool:
+    """End the ETW session that a killed PresentMon leaves running. False: there is none.
+
+    This asks Windows itself. Up to 0.13.1, logman.exe was started for it and given up after
+    15 s: on a busy PC that was too short once, and the session ran on for over an hour."""
     if sys.platform != "win32":
-        return
-    subprocess.run([str(integrity.system32() / "logman.exe"), "stop", SESSION, "-ets"],
-                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                   stderr=subprocess.DEVNULL, timeout=15, check=False,
-                   creationflags=subprocess.CREATE_NO_WINDOW)
+        return False
+    code = _end_session(name)
+    if code in (0, 234):             # ERROR_MORE_DATA: ended, with more to tell than fits
+        return True
+    if code == 4201:                 # ERROR_WMI_INSTANCE_NOT_FOUND
+        return False
+    import ctypes
+    raise ctypes.WinError(code)
+
+
+def _end_session(name: str) -> int:  # pragma: no cover - Windows only
+    """ControlTrace(EVENT_TRACE_CONTROL_STOP) and the error code it returns."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Properties(ctypes.Structure):      # EVENT_TRACE_PROPERTIES, then room for two names
+        _fields_ = [("Size", wintypes.DWORD), ("_unused", wintypes.DWORD * 25),
+                    ("_thread", wintypes.HANDLE), ("LogFileNameOffset", wintypes.DWORD),
+                    ("LoggerNameOffset", wintypes.DWORD), ("LoggerName", wintypes.WCHAR * 1024),
+                    ("LogFileName", wintypes.WCHAR * 1024)]
+
+    properties = Properties(Size=ctypes.sizeof(Properties),
+                            LoggerNameOffset=Properties.LoggerName.offset,
+                            LogFileNameOffset=Properties.LogFileName.offset)
+    control = ctypes.WinDLL("advapi32").ControlTraceW
+    control.argtypes = [ctypes.c_uint64, wintypes.LPCWSTR, ctypes.c_void_p, wintypes.ULONG]
+    control.restype = wintypes.ULONG
+    return control(0, name, ctypes.byref(properties), 1)
 
 
 # ---- the monitor -----------------------------------------------------------------------------
@@ -444,10 +471,17 @@ class FpsMonitor:
             self._state = "idle"
 
     def _finish_cleanup(self) -> None:
-        try:
-            self._cleanup()
-        except Exception as e:  # noqa: BLE001 - a leftover session is untidy, not fatal
-            self._log(f"could not end the ETW session {SESSION}: {e}")
+        """A session that stays keeps Windows reporting every frame until PresentMon or the
+        PC starts again, so don't give up at the first try."""
+        for pause in (*CLEANUP_PAUSES_S, None):
+            try:
+                self._cleanup()
+                return
+            except Exception as e:  # noqa: BLE001 - a leftover session is untidy, not fatal
+                if pause is None:
+                    self._log(f"could not end the ETW session {SESSION}: {e}")
+                else:
+                    time.sleep(pause)
 
     def clean_leftovers(self) -> None:
         """At service start: end the session a killed service may have left behind."""

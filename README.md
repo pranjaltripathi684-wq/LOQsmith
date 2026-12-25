@@ -4,7 +4,9 @@ Open-source, auditable hardware control for Lenovo LOQ laptops: a lightweight,
 transparent alternative to Lenovo Vantage and Legion Space, which Lenovo does not
 offer for LOQ Gen 9.
 
-**Status:** Windows prototype (v0.13.1). Developed and tested on a LOQ 15ARP9
+![The Dashboard: a see-through drawing of the laptop with gauges for CPU and GPU temperature, GPU power and battery, buttons for the four power modes, and charts of the last five minutes](docs/pictures/dashboard.png)
+
+**Status:** Windows prototype (v0.13.2). Developed and tested on a LOQ 15ARP9
 (83JC, BIOS PQCN31WW, Ryzen 5 7235HS, RTX 3050 A Laptop GPU).
 
 ## Why another tool?
@@ -24,13 +26,19 @@ No ads, no account, no telemetry.
 
 ## What it can do (LOQ 15ARP9)
 
+| Fan curves, never slower than Lenovo's | Tray panel, and the overlay over a game |
+|---|---|
+| ![The Fans page: a curve with ten points above Lenovo's own, and the choices Lenovo, Cool and Max](docs/pictures/fans.png) | ![The tray panel with power modes, fans, battery and refresh rate, next to the overlay with frame rate, temperatures and load](docs/pictures/tray-panel-and-overlay.png) |
+
+*The pictures show version 0.13.2 with example values.*
+
 | Feature | Status |
 |---|---|
 | Power modes (Quiet / Balanced / Performance / Custom) with Fn+Q sync | Working, verified on hardware |
-| CPU power and temperature limits (Custom mode) | Working, validated against firmware limits |
+| CPU power and temperature limits (Custom mode) | Reading them works on hardware. Setting them: tested in simulation, first run on hardware pending. They are checked against the firmware's own limits, written and read back in the same way as the GPU limits, which work on hardware |
 | GPU power (Custom mode) | Dynamic Boost works: driver limit 60 -> 65 W verified. TGP is stored but ignored by the driver on RTX 3050 A (see [docs](docs/LOQ-15ARP9-83JC-PQCN31WW.md)) |
-| Presets (`cool`, `max-gpu`) | Working |
-| Thermal watchdog for Custom mode | Working (simulated tests), also while LOQsmith's own files are damaged or locked, and after Windows restarted its WMI service |
+| Presets (`cool`, `max-gpu`) | `max-gpu` works on hardware. `cool` also sets CPU limits: tested in simulation, first run on hardware pending |
+| Thermal watchdog for Custom mode | Working (simulated tests), also while LOQsmith's own files are damaged or locked, while NVIDIA's tool hangs, and after Windows restarted its WMI service |
 | Live sensors (CPU/GPU temperature, GPU power, clock and load) | Working |
 | Change journal + restore | Working, verified on hardware |
 | Fan curves (firmware `Fan_Set_Table`) | Working, verified on hardware (both fans): presets `cool`, `max` and custom 10-point curves, never slower than Lenovo's own curve |
@@ -39,24 +47,25 @@ No ads, no account, no telemetry.
 | Built-in screen refresh rate (60 / 75 / 100 / 120 / 144 Hz) | Working on hardware, with a Lenovo-style popup for each change |
 | Tray app (tray icon + quick panel) | Working on hardware: mode switching, fan presets, live sensors, restore |
 | Full window (Dashboard, Games, Tuning, Fans, Device, Automation, History) | Working on hardware: keyboard light and Fn lock changed from its Device tab. Applying limits from the Tuning tab and hand-drawn fan curves from the Fans tab: tested in simulation, first run on hardware pending |
-| The look since 0.13: your laptop as a see-through drawing with live gauges, and every screen in the colour of the power mode | Working on hardware: power modes and fan presets switched from it, every change read back. The overlay and the popups in the new look: tested with made-up values, first run on hardware pending |
+| The look since 0.13: your laptop as a see-through drawing with live gauges, and every screen in the colour of the power mode | Working on hardware: power modes and fan presets switched from it, every change read back, and the overlay on during a game. The popups in the new look: tested with made-up values, first run on hardware pending |
 | Read-only on laptops and BIOS versions LOQsmith has not been tested on | Built and tested (simulated laptops); this laptop is recognised as tested |
 | Privileged service: app runs without admin, writes attributed to the calling program | Working on hardware: runs as SYSTEM, reads the firmware, the app connects without admin, and History names the program behind each change |
 | Lenovo Vantage: one-click pause and exact resume of its background services; power-mode changes made outside LOQsmith are logged | Working on hardware: both services paused (disabled and stopped, read back), after which mode and fan changes go through |
-| Automatic profiles: rules for "on battery", "plugged in" and "while this game runs" that change power mode, fans, battery mode, keyboard light and refresh rate, and put things back afterwards | Working on hardware: unplugging applied the battery rule about 4 s later and plugging in put every setting back, each change in History with the rule's name. Game rules tested in simulation |
-| Game library: games from Steam, Epic Games, GOG and Ubisoft Connect plus your own, with Play and one-click game profiles | Built and tested (simulated launchers); first run on hardware pending |
-| Performance overlay: CPU/GPU temperature, GPU power, clock and load, power mode; click-through, optional auto-show while a game runs | Working on hardware. Auto-show while a game runs: tested in simulation |
-| FPS counter in the overlay: frame rate, 1% low and a frame-time graph, measured by Intel's PresentMon without touching the game | Working on hardware: the service starts PresentMon when asked, returns live frame rates for a desktop program, and stops it about 10 s after the last request. Accuracy in a game, and Vulkan and OpenGL games, not checked yet |
+| Automatic profiles: rules for "on battery", "plugged in" and "while this game runs" that change power mode, fans, battery mode, keyboard light and refresh rate, and put things back afterwards | Working on hardware: unplugging applied the battery rule about 4 s later and plugging in put every setting back, each change in History with the rule's name. Game rules too: when VALORANT started, its profile switched to Performance and to normal charging, and after the game the charging mode was put back. The power mode was not, because it had been changed by hand during the game, and LOQsmith leaves such changes alone |
+| Game library: games from Steam, Epic Games, GOG and Ubisoft Connect plus your own, with Play and one-click game profiles | A game added by hand, with a profile of its own, works on hardware. Finding the launchers' games, and Play: tested with simulated launchers, first run on hardware pending |
+| Performance overlay: CPU/GPU temperature, GPU power, clock and load, power mode; click-through, optional auto-show while a game runs | Working on hardware, auto-show too: it came when a game started and went when the game ended |
+| FPS counter in the overlay: frame rate, 1% low and a frame-time graph, measured by Intel's PresentMon without touching the game | Working on hardware, also during a real game (VALORANT): live frame rates for an hour and a half. In 0.13.1 they were missing for a few seconds now and then, when the game kept the whole processor busy. That is repaired in 0.13.2, first run pending. Not checked yet: whether they match a game's own counter, and Vulkan and OpenGL games |
 | Service runs its own protected copy of Python and checks its own folder permissions at startup | Working on hardware: runs from its own folder in `C:\Program Files\LOQsmith`, and its own check reports only administrators can change it |
-| Setup program: installs, updates and removes LOQsmith without Python, and goes back to the old version if the new one does not start | Installing works on hardware: it took over from the script's installation in 37 seconds, the new service passed its checks, the app runs without admin rights, and both were running again within a minute of a restart. Updating to a newer setup program, going back and removing: tested on a simulated PC with every step failing once, and done for real on a Windows machine at GitHub; first time on a LOQ pending |
+| Setup program: installs, updates and removes LOQsmith without Python, and goes back to the old version if the new one does not start | Working on hardware: it took over from the script's installation in 37 seconds, and updated 0.11.0 to 0.13.1 in 36 seconds. Each time the new service passed its checks; the update deleted the old version and left history, rules, game library and original settings exactly as they were. The app runs without admin rights, and after a restart both were running again within a minute. Going back and removing: tested on a simulated PC with every step failing once, and done for real on a Windows machine at GitHub; first time on a LOQ pending |
 | Automatic builds: GitHub tests every change, builds the setup program, installs, updates and removes it on a machine used only once, and prepares a draft release | Running on GitHub since 23 Dec 2026: every test passed there, the setup program was built, installed, updated, taken back to the version before and removed, and the draft release was prepared |
 
 The full firmware capability map for this model is in [docs/](docs/LOQ-15ARP9-83JC-PQCN31WW.md).
 
 ## Requirements
 
-- Windows 10 (1809 or later) or 11 on a Lenovo LOQ. Windows blocks Lenovo's WMI classes, even
-  reads, for normal users, so installing the service needs administrator rights once
+- Windows 11 on a Lenovo LOQ. The setup program also starts on Windows 10 (1809 or later), but
+  nobody has tried LOQsmith there. Windows blocks Lenovo's WMI classes, even reads, for normal
+  users, so installing the service needs administrator rights once
 - Lenovo Energy Management and Gaming Feature drivers
 - Only to run it from the source folder: Python 3.10+ and `pip install -r requirements.txt`
 
@@ -87,7 +96,8 @@ The service never runs code that a normal program could change: it has its **own
 Python** (with pywin32 only) in `C:\Program Files\LOQsmith`, owned by Administrators. At
 every start the service checks the owner and permissions of its code, its Python and its data
 folder, and reports any weakness in its log; the installer shows the result. Details, and the
-known limitations, are in [docs/SECURITY.md](docs/SECURITY.md).
+known limitations, are in [docs/SECURITY.md](docs/SECURITY.md). Have you found a hole in it?
+Please [report it privately](docs/SECURITY.md#reporting-a-security-problem), not in an issue.
 
 ## Installing
 
@@ -96,13 +106,14 @@ once.
 
 ### With the setup program
 
-It brings everything it needs, so the PC needs no Python. There is no public release yet:
-[build it](#building-the-setup-program), then start `LOQsmith-Setup-0.13.1.exe`. Windows
-warns that the publisher is unknown, because LOQsmith is not signed yet. If you did not build
-the file yourself, compare its SHA-256 with the published one first:
+It brings everything it needs, so the PC needs no Python. Get it from the
+[releases](https://github.com/pranjaltripathi684-wq/LOQsmith/releases) or
+[build it yourself](#building-the-setup-program), then start `LOQsmith-Setup-0.13.2.exe`.
+Windows warns that the publisher is unknown, because LOQsmith is not signed yet. If you did not
+build the file yourself, compare its SHA-256 with the published one first:
 
 ```powershell
-Get-FileHash .\LOQsmith-Setup-0.13.1.exe
+Get-FileHash .\LOQsmith-Setup-0.13.2.exe
 ```
 
 - **Updating**: start the newer setup program. Each version gets a folder of its own, so the
@@ -227,7 +238,7 @@ The **FPS counter** shows, for the program in front:
 It works by listening to Windows' own record of every frame, through Intel's
 [PresentMon](https://github.com/GameTechDev/PresentMon), and never touches the game. Windows
 allows that only for administrators, so the service runs PresentMon, only while the overlay
-(or `loqsmith fps`) asks, and stops it 10 seconds later. The installer downloads it once;
+(or `loqsmith fps`) asks, and stops it 30 seconds later. The installer downloads it once;
 without internet, download `PresentMon-2.6.1-x64.exe` from its release page yourself and add
 `-PresentMon <path to the file>` to the install command. If the overlay says "off", run
 `loqsmith fps` for the full reason. Without the service there is no FPS counter.
@@ -383,9 +394,9 @@ with Fn+Q.
 
 ## Third-party software
 
-The setup program is made with Inno Setup and contains Python, pywin32, PySide6 and Qt; their
-licences and sources are in the installed `licenses` folder. None of them is part of this
-repository.
+The setup program is made with Inno Setup and contains Python, pywin32, PySide6 and Qt. Their
+licences, and links to their source code, are in the installed `licenses` folder; those for Qt
+and PySide6 are also in the text of each release. None of them is part of this repository.
 
 The FPS counter uses [PresentMon](https://github.com/GameTechDev/PresentMon) 2.6.1,
 copyright Intel Corporation, under the

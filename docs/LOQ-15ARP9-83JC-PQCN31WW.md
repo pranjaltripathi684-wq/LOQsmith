@@ -182,7 +182,8 @@ reports no fan RPM.
 | Built-in screen | `LENOVO_INTERNAL_PANEL_REFRESH_RATE_DATA`; Windows display modes | BOE0C29 on embedded DisplayPort (`VideoOutputTechnology` 11), 60-144 Hz; Windows lists 30, 48, 60, 75, 100, 120, 144 Hz at 1920x1080 | Attached to the NVIDIA adapter; `LENOVO_PANEL_METHOD` has no instance and `IsSupportOD` = 0 (no overdrive) |
 | Battery health | `BatteryStaticData`, `BatteryFullChargedCapacity`, `BatteryCycleCount` | 58,170 of 60,000 mWh (97.0%), 368 cycles | |
 
-Writes for these controls: pending the first test on hardware (v0.7).
+Writes, each read back on hardware on 2026-12-19 (journal): battery mode (normal, conservation,
+rapid), Fn lock (on, off), keyboard light (levels 0 to 2). Win-key and touchpad lock: still pending.
 
 ### Keyboard light and Fn+Space (0.7.1)
 
@@ -200,4 +201,20 @@ Writes for these controls: pending the first test on hardware (v0.7).
 - `service.log`: started 17:20:40, stopped 17:21:01 after the overlay stopped asking.
 - A program that draws only when something changes shows a low frame rate and long frame times
   (up to 737 ms here). That is how it draws, not a slow GPU.
+- With a real game (2026-12-25, 03:04-04:41, service 0.13.1, VALORANT, runtime DXGI): requests to
+  the service returned 109 to 144 FPS, 1% low 55 to 96. From 03:07 to 03:11 and at 03:23 the app asked
+  only every 11 to 26 seconds, so the service stopped PresentMon and started it again (`service.log`).
+- Why it asked so seldom, timed for a minute at 03:25 during the game: `nvidia-smi` took 0.3 to 1.1 s
+  per start, with two starts for each reading. The search for Lenovo's services through WMI took 1 to
+  2.1 s, every 10 s. Both ran one after the other on the thread that also reads the firmware, so a
+  simple `ping` took up to 4.7 s. Windows' service manager lists the same 127 services in 3 ms. Since
+  0.13.2 the search asks there, `nvidia-smi` runs beside the rest, and PresentMon runs for 30 s after
+  the last request instead of 10. First run on hardware pending.
 - Not checked yet: agreement with a game's own FPS counter, and Vulkan and OpenGL games.
+- When PresentMon is ended, its event-tracing session goes on until somebody ends that, too. On
+  2026-12-24, 21:17, that failed once (service 0.11.0): Windows' `logman` had not answered after
+  15 seconds, and the service gave up (`service.log`). Windows' own log
+  (Kernel-EventTracing/Admin) shows the session still running at 21:20. It ended at the latest
+  with the shutdown at 22:33. Since 0.13.2 the service asks Windows directly (`ControlTraceW`,
+  about 0.1 ms on this laptop when there is no such session) and tries up to four times. That it
+  ends a real session here: first run pending.

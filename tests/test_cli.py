@@ -5,13 +5,15 @@ import contextlib
 import importlib
 import io
 import os
+import threading
+import time
 import unittest
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import test_devices as td  # noqa: E402  (Windows stubs, fake firmware, Loopback)
-from loqsmith import display, journal, safety  # noqa: E402
+from loqsmith import display, journal, safety, sensors  # noqa: E402
 from loqsmith.service import protocol  # noqa: E402
 from loqsmith.service.client import ServiceHardware  # noqa: E402
 
@@ -106,6 +108,29 @@ class TestThroughService(CliBase):
         out = self.run_cli("sensors", "--no-gpu")
         self.assertRegex(out, r"CPU \d+C \| GPU \d+C")
         self.assertNotIn("MHz", out)
+
+    def test_sensors_waits_for_a_graphics_chip_that_was_asleep(self):
+        """The service itself waits for nothing, so its first answers have no GPU details."""
+        awake, real_sleep = threading.Event(), time.sleep
+        self.addCleanup(awake.set)
+
+        def nvidia():
+            awake.wait(5)
+            return {"power.draw": "12.5", "power.limit": "50.00", "clocks.gr": "210",
+                    "utilization.gpu": "3"}
+
+        def sleep(_seconds):
+            awake.set()
+            real_sleep(0.01)
+        with mock.patch.object(sensors, "nvidia", nvidia), \
+                mock.patch.object(sensors.GpuDetails, "WAIT_S", 0), \
+                mock.patch.object(cli.time, "sleep", sleep):
+            self.assertIn("12.5W/50.00W 210MHz load 3%", self.run_cli("sensors"))
+
+    def test_sensors_without_an_nvidia_chip(self):
+        with mock.patch.object(sensors, "nvidia", return_value=None), \
+                mock.patch.object(cli, "GPU_FIRST_WAIT_S", 0.05):
+            self.assertRegex(self.run_cli("sensors"), r"GPU \d+C$")
 
     def test_unknown_setting_is_refused_before_asking_the_service(self):
         self.assertIn("unknown setting 'turbo'", self.exit_message("tune", "set", "turbo", "5"))

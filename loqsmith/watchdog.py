@@ -30,7 +30,7 @@ def run(wmi: WmiClient, interval: float = 2.0, cpu_max: int = DEFAULT_CPU_MAX,
     ticks = 0
     while max_ticks is None or ticks < max_ticks:
         ticks += 1
-        s = sensors.read(wmi, include_nvidia=False)
+        s = sensors.read(wmi)
         mode = power.get_mode(wmi)
         if mode != last_mode:
             journal.record("external_mode_change", "power_mode", last_mode, None, mode,

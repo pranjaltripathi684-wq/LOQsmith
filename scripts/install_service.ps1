@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
+#
 # install_service.ps1 - install (or update) the LOQsmith service. Run once from a
 # PowerShell inside the LOQsmith folder (Windows asks for admin rights itself); run again
 # after changing the code or after updating Python or pywin32.

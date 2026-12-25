@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """Pausing and resuming Lenovo Vantage's services, and journalling mode changes that
 LOQsmith did not make. Windows' service manager is replaced by FakeServices."""
 import datetime

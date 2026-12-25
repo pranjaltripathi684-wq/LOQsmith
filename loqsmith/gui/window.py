@@ -102,6 +102,7 @@ class MainWindow(QWidget):
         self.details: dict = {}
         self.read_only: str | None = None        # why changes are off (laptop not tested)
         self.busy = False
+        self._focus = controls.KeptFocus(self)
         self._mode_title = "Connecting"          # until the first answer from the service
         size = first_size(QGuiApplication.primaryScreen().availableGeometry())
         self.setMinimumSize(SMALLEST.boundedTo(size))
@@ -332,7 +333,7 @@ class MainWindow(QWidget):
     @Slot(bool)
     def set_busy(self, busy: bool) -> None:
         self.busy = busy
-        self._allow()
+        self._focus.switch(busy, self._allow)
 
     def _allow(self) -> None:
         """Switch off what can't be used: everything that writes a Lenovo setting while a

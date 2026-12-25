@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """probe_daily.py must only ever send read requests to Lenovo's Energy Management driver."""
 import sys
 import unittest

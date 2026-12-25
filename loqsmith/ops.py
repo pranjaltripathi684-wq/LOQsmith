@@ -48,6 +48,7 @@ class Hardware:
         self._energy_drv = None
         self._support: dict | None = None
         self._panel_ids: list | None = None
+        self._gpu = sensors.GpuDetails()
         self._battery: tuple = (0.0, None)
         self._known_mode: int | None = None   # last mode LOQsmith set or saw
         self._known_battery: str | None = None
@@ -230,14 +231,18 @@ class Hardware:
     # ---- reads ---------------------------------------------------------------------
 
     def state(self, gpu_details: bool = False) -> dict:
+        if gpu_details:
+            self._gpu.ask()              # it answers while the firmware is being read
         with self.lock:
             w = self._w()
             mode = power.get_mode(w)
-            s = sensors.read(w, include_nvidia=gpu_details)
+            s = sensors.read(w)
             try:
                 levels = fans.get_table(w, 1, 1)["fan"]
             except (WmiError, KeyError):
                 levels = None
+            if gpu_details:
+                s["nvidia"] = self._gpu.answer()
             return {
                 "mode": mode,
                 "mode_name": power.name_of(mode),
@@ -420,7 +425,7 @@ class Hardware:
         with self.lock:
             if st is None:
                 w = self._w()
-                st = {"mode": power.get_mode(w), "sensors": sensors.read(w, include_nvidia=False)}
+                st = {"mode": power.get_mode(w), "sensors": sensors.read(w)}
             trouble = None
             try:
                 self._note_changes(st)

@@ -7,11 +7,7 @@ import datetime
 import json
 import os
 
-import pythoncom
-import win32com.client
-
 from . import journal, machine
-from .wmi_client import com_init
 from .journal import STATE_DIR
 
 SNAPSHOT = STATE_DIR / "snapshot.json"
@@ -30,16 +26,20 @@ def is_admin() -> bool:
 
 
 def running_conflicts() -> list[str]:
-    com_init()
-    loc = win32com.client.Dispatch("WbemScripting.SWbemLocator")
-    cim = loc.ConnectServer(".", "root\\cimv2")
-    found = []
-    for s in cim.ExecQuery("SELECT Name, DisplayName, State FROM Win32_Service "
-                           "WHERE State = 'Running'"):
-        name, disp = (s.Name or ""), (s.DisplayName or "")
-        if any(p in f"{name} {disp}".lower() for p in CONFLICT_PATTERNS):
-            found.append(f"{disp} ({name})")
-    return found
+    """Windows' service manager answers this in 3 ms. Through WMI it took 1 to 2 s while a game
+    was running, and everything waited for it, the watchdog too."""
+    import win32service
+    manager = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_ENUMERATE_SERVICE)
+    try:
+        # ...Ex, because the one without it fails if a service starts at that very moment
+        services = win32service.EnumServicesStatusEx(manager, win32service.SERVICE_WIN32,
+                                                     win32service.SERVICE_ACTIVE)
+    finally:
+        win32service.CloseServiceHandle(manager)
+    return [f"{s['DisplayName']} ({s['ServiceName']})" for s in services
+            if s["CurrentState"] == win32service.SERVICE_RUNNING
+            and any(p in f"{s['ServiceName']} {s['DisplayName']}".lower()
+                    for p in CONFLICT_PATTERNS)]
 
 
 def require_tested(action: str, target: str, old=None, requested=None) -> None:

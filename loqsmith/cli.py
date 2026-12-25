@@ -172,12 +172,19 @@ def cmd_features(s: Session, _args):
     print("\nColumns quie..cust are firmware defaults per mode. Nothing was changed.")
 
 
+GPU_FIRST_WAIT_S = 3.0     # a graphics chip that was asleep needs a moment to answer
+
+
 def cmd_sensors(s: Session, args):
-    n = 0
+    n, gpu = 0, not args.no_gpu
     try:
         while True:
             n += 1
-            r = s.hw.state(gpu_details=not args.no_gpu)["sensors"]
+            r = s.hw.state(gpu_details=gpu)["sensors"]
+            end = time.monotonic() + GPU_FIRST_WAIT_S
+            while n == 1 and gpu and not r.get("nvidia") and time.monotonic() < end:
+                time.sleep(0.3)
+                r = s.hw.state(gpu_details=gpu)["sensors"]
             nv = r.get("nvidia") or {}
             line = (f"{time.strftime('%H:%M:%S')}  CPU {r.get('cpu_temp_c')}C "
                     f"| GPU {r.get('gpu_temp_c')}C")
@@ -193,7 +200,7 @@ def cmd_sensors(s: Session, args):
 
 
 FPS_FIRST_WAIT_S = 6.0     # PresentMon needs a moment to start and to see frames
-FPS_KEEP_ASKING_S = 5.0    # the service stops measuring 10 s after the last request
+FPS_KEEP_ASKING_S = 5.0    # the service stops measuring 30 s after the last request
 
 
 def _fps_line(r: dict) -> str:

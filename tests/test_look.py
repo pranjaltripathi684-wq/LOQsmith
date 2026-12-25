@@ -22,10 +22,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import test_devices as td  # noqa: E402  (finds the package, stubs Windows, fake firmware)
 
 try:
+    import shiboken6
     from PySide6.QtCore import QEvent, QLineF, QPointF, QRect, QRectF, Qt, Signal
     from PySide6.QtGui import QColor, QFocusEvent, QFontMetricsF, QImage, QPainter
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QLabel, QTableWidgetItem, QVBoxLayout, QWidget
+    from PySide6.QtWidgets import (QApplication, QLabel, QLineEdit, QTableWidgetItem, QVBoxLayout,
+                                   QWidget)
 except ImportError:  # pragma: no cover
     QApplication = None
 else:
@@ -1157,6 +1159,92 @@ RULES = [{"id": "aaaaaaaa", "name": "Gaming", "enabled": True, "when": "app", "a
           "do": {"power_mode": "performance"}},
          {"id": "bbbbbbbb", "name": "On battery", "enabled": False, "when": "battery", "apps": [],
           "do": {"power_mode": "quiet", "refresh_rate": "lowest"}}]
+
+
+class TestFocus(WindowBase):
+    """While a change runs, the controls are switched off. Qt then passes the focus on as if Tab
+    had been pressed: Space would press some other control, and a frame appears around it."""
+
+    DEVICES = {"battery_mode": "conservation", "fn_lock": False, "win_key_lock": False,
+               "touchpad_lock": False, "keyboard_backlight": {"level": 0, "max": 2}}
+
+    def active(self, w):
+        w.show()
+        w.activateWindow()
+        self.app.processEvents()
+        return w
+
+    def both(self):
+        """The window and the tray panel, each while it is the active one."""
+        yield self.active(self.window())
+        yield self.active(TestPanel.panel(self))
+
+    def test_a_locked_touchpad_is_unlocked_with_the_space_bar(self):
+        win, seen = self.active(self.window(devices=self.DEVICES)), []
+        win.tabs.setCurrentWidget(win.device_page)
+        win.request_lock.connect(lambda k, on: seen.append((k, on)))
+        switch = win.device_page.locks["touchpad_lock"]
+        QTest.mouseClick(switch, Qt.LeftButton)
+        win.set_busy(True)
+        self.assertIsNone(win.focusWidget())                     # nothing to press by mistake
+        win.update_state({**NOW, "devices": {**self.DEVICES, "touchpad_lock": True}})
+        win.set_busy(False)
+        self.assertIs(win.focusWidget(), switch)
+        QTest.keyClick(switch, Qt.Key_Space)
+        self.assertEqual(seen, [("touchpad_lock", True), ("touchpad_lock", False)])
+
+    def test_the_frame_comes_back_only_for_those_who_use_the_keyboard(self):
+        for w in self.both():
+            for reason, framed in ((Qt.TabFocusReason, True), (Qt.MouseFocusReason, False)):
+                with self.subTest(type(w).__name__, framed=framed):
+                    button = w.mode_buttons["quiet"]
+                    button.setFocus(reason)
+                    w.set_busy(True)
+                    self.assertFalse([c for c in w.findChildren(QWidget)
+                                      if getattr(c, "keyboard", False)])
+                    w.set_busy(False)
+                    self.assertIs(w.focusWidget(), button)
+                    self.assertIs(button.keyboard, framed)
+                    button.clearFocus()
+
+    def test_a_place_chosen_meanwhile_is_kept(self):
+        for w in self.both():
+            with self.subTest(type(w).__name__):
+                first, other = w.mode_buttons["quiet"], QLineEdit(w)
+                other.show()
+                first.setFocus(Qt.TabFocusReason)
+                w.set_busy(True)
+                other.setFocus(Qt.MouseFocusReason)
+                w.set_busy(False)
+                self.assertIs(w.focusWidget(), other)
+
+    def test_what_is_hidden_or_gone_by_then_does_not_get_it(self):
+        win = self.active(self.window(devices=self.DEVICES))
+        win.tabs.setCurrentWidget(win.device_page)
+        for leave in (lambda b: win.tabs.setCurrentIndex(0), lambda b: shiboken6.delete(b)):
+            switch = win.device_page.locks["fn_lock"]
+            switch.setFocus(Qt.TabFocusReason)
+            win.set_busy(True)
+            leave(switch)
+            with patch.object(win.device_page, "allow"):         # it would look for the switch
+                win.set_busy(False)
+            self.assertIsNot(win.focusWidget(), switch)
+            win.tabs.setCurrentWidget(win.device_page)
+
+    def test_a_button_whose_work_is_done(self):
+        """After a click nothing else lights up. Those who use the keyboard go on from there."""
+        win = self.active(self.window())
+        page, discard = win.tuning_page, win.tuning_page.revert_btn
+        win.tabs.setCurrentWidget(page)
+        page.rows["cpu_spl"].spin.setValue(50)
+        QTest.mouseClick(discard, Qt.LeftButton)
+        self.assertFalse(discard.isEnabled())                    # nothing left to discard
+        self.assertIsNone(win.focusWidget())
+        page.rows["cpu_spl"].spin.setValue(50)
+        discard.setFocus(Qt.TabFocusReason)
+        QTest.keyClick(discard, Qt.Key_Space)
+        self.assertFalse(discard.isEnabled())
+        self.assertTrue(win.focusWidget().isEnabled())
 
 
 class TestGamesPage(WindowBase):

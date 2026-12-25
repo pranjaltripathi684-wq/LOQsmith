@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
+#
 # collect.ps1 - runs the read-only loqsmith checks and saves everything to run_log.txt
 # Usage (admin PowerShell, inside the LOQsmith folder):
 #   powershell -ExecutionPolicy Bypass -File .\scripts\collect.ps1

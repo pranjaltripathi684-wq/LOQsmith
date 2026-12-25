@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
+#
 # gpu_limit_test.ps1 - does the NVIDIA driver's Current Power Limit follow LOQsmith's GPU settings?
 # No GPU load needed. Changes gpu_tgp / gpu_boost one at a time, reads the driver's limits,
 # and restores everything at the end. Takes about 1 minute.

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
+#
 # gpu_test2.ps1 - does the firmware only accept a TGP change while the GPU is idle?
 # Sets gpu_tgp 65 with the GPU idle, THEN starts the stress page and measures.
 # If power rises above ~60 W (towards 65 + 10 boost = 75 W), the change works

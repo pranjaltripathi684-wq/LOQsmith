@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
 """The service's protected Python: the copier (scripts/build_runtime.py), the startup
 permission check (loqsmith/integrity.py) and the post-install check (service/check.py)."""
 import importlib.util

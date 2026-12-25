@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
+import build_package  # noqa: E402
 import draft_release  # noqa: E402
 from loqsmith import machine  # noqa: E402
 
@@ -148,7 +149,9 @@ class TestDraft(Base):
         self.assertEqual(done.returncode, 0, done.stderr)
         ours = [Path(f) for f in done.stdout.splitlines() if ROOT in Path(f).parents]
         self.assertEqual({f.name for f in ours},
-                         {"draft_release.py", "__init__.py", "machine.py", "package.py"})
+                         {"draft_release.py", "__init__.py", "machine.py", "package.py",
+                          # these know which versions of other people's programs are in there
+                          "build_package.py", "build_runtime.py", "framerate.py", "integrity.py"})
         for file in ours:
             ast.parse(file.read_text(encoding="utf-8"), file.name, feature_version=(3, 12))
 
@@ -186,9 +189,10 @@ class TestNotes(Base):
     def test_come_from_the_commit_of_this_version(self):
         text = self.notes()
         # GitHub would show the line breaks of a commit message
-        self.assertTrue(text.startswith(
-            "Builds itself\n\n- A first thing, which is explained over two lines.\n"
-            "- A second thing.\n\nTried on the LOQ 15ARP9.\n\n## Installing\n"), text[:200])
+        self.assertIn(
+            "\n\n## New in 0.12.0\n\nBuilds itself\n\n"
+            "- A first thing, which is explained over two lines.\n"
+            "- A second thing.\n\nTried on the LOQ 15ARP9.\n\n## Installing\n", text)
         for other in ("Not this one", "Nor this one", "Co-Authored-By", "example.test", "typo"):
             self.assertNotIn(other, text)
         self.assertIn("Not this one", self.notes("0.12.1"))
@@ -204,8 +208,27 @@ class TestNotes(Base):
             for bios in versions:
                 self.assertIn(bios, text)
 
+    def test_begin_by_saying_what_this_is(self):
+        """The first release is the first thing that many people see of LOQsmith."""
+        first, _, rest = self.notes().partition("\n\n")
+        for words in ("LOQsmith", "Lenovo LOQ", "Vantage", "open source"):
+            self.assertIn(words, first)
+        self.assertIn("(https://github.com/pranjaltripathi684-wq/LOQsmith#readme)", first)
+        self.assertTrue(rest.startswith("## "), rest[:80])
+
+    def test_lead_to_the_source_code(self):
+        """The GPL asks for it next to the download, and for exactly the versions in there."""
+        text = self.notes()
+        self.assertIn("## Source code", text)
+        gpl = [p for p in build_package.PINS if "GPL" in p.license]
+        self.assertEqual({p.name for p in gpl}, {"PySide6-Essentials", "shiboken6"})
+        for pin in gpl:
+            for source in pin.sources:
+                self.assertIn(f"({source})", text)
+
     def test_a_version_without_a_commit_of_its_own(self):
         text = self.notes("0.13.0")
+        self.assertNotIn("New in", text)
         self.assertNotIn("A first thing", text)
         self.assertIn("LOQsmith-Setup-0.13.0.exe", text)
 

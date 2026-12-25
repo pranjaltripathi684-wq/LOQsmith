@@ -698,8 +698,10 @@ class Windows:  # pragma: no cover - needs Windows, and administrator rights for
         if left:
             raise Failed("These programs could not be ended:\n"
                          + "\n".join(f"  {path} (process {pid})" for pid, path in left))
-        # a PresentMon that was ended leaves its event-tracing session running
-        self._run(self.system32 / "logman.exe", "stop", framerate.SESSION, "-ets", timeout=30)
+        # A PresentMon that was ended leaves its event-tracing session running. If Windows can't
+        # end that now, it is no reason to go back: the next PresentMon replaces it.
+        with contextlib.suppress(OSError):
+            framerate.stop_session()
 
     def close_app(self, pipe: str = APP_PIPE) -> bool:
         """Ask the app to quit (0.11 and later do), and end it if it has not after a few

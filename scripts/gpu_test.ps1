@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Pranjal Tripathi
+#
 # gpu_test.ps1 - does the GPU TGP setting change real power draw?
 # Before running: open tools\gpu_stress.html and check it says NVIDIA in green.
 # Keep the laptop plugged in. Takes about 75 seconds. Restores everything at the end.

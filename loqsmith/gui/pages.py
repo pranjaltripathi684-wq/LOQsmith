@@ -396,8 +396,8 @@ class DevicePage(Page):
              ("win_key_lock", "Windows key lock", "The key does nothing, so it can't stop a game",
               "Only the key on the built-in keyboard."),
              ("touchpad_lock", "Touchpad lock", "The touchpad stops responding",
-              "Keep a mouse handy, or unlock it with the keyboard: Tab to this switch, then "
-              "Space."))
+              "Keep a mouse handy. Without one, press Space to unlock it again. If you have "
+              "used something else since, press Tab until you are back here first."))
 
     def __init__(self):
         super().__init__()
