@@ -104,6 +104,7 @@ class Backend(QObject):
             self.engine, self.rule_problems = self.store.load()
         except Exception as e:  # noqa: BLE001 - rules must never stop the app
             self.engine, self.rule_problems = automation.Engine(), [f"rules not loaded: {e}"]
+        self.rules_read = 0           # how many changed lists of rules it got from the app
         self._had_conflicts = False
         # game library (read-only scan of launchers) and which of its games is running
         try:
@@ -234,7 +235,8 @@ class Backend(QObject):
     # ---- automatic profiles ---------------------------------------------------------
 
     def _emit_automation(self) -> None:
-        self.automation_state.emit({**self.engine.summary(), "problems": self.rule_problems})
+        self.automation_state.emit({**self.engine.summary(), "problems": self.rule_problems,
+                                    "read": self.rules_read})
 
     def _save_engine(self) -> None:
         try:
@@ -248,6 +250,7 @@ class Backend(QObject):
 
     @Slot(list)
     def set_rules(self, raws: list) -> None:
+        self.rules_read += 1
         try:
             rules = [automation.validate_rule(r) for r in raws][:automation.MAX_RULES]
         except ValueError as e:
@@ -298,11 +301,15 @@ class Backend(QObject):
         self._emit_library()
 
     @Slot()
-    def load_library(self) -> None:
-        """Cached list at once; a first scan if there has never been one."""
+    def look_for_games(self) -> None:
+        """At the start, when Games opens and every few minutes, so that new games show up by
+        themselves. Not while one of them runs: it needs the disk more."""
+        self.waiting.discard("games")
+        if self._game_now:
+            return
+        with contextlib.suppress(Exception):   # nobody asked, so nobody is told; Rescan does
+            self.library.scan(afresh=False)
         self._emit_library()
-        if self.library.scanned is None:
-            self.scan_library()
 
     @Slot()
     def scan_library(self) -> None:
@@ -316,7 +323,8 @@ class Backend(QObject):
     def add_game(self, exe: str, name: str) -> None:
         try:
             game = self.library.add(exe, name or None)
-            self.result.emit("ok", f"Added {game['name']}")
+            self.result.emit("ok", f"Added {game['name']}" if game["source"] == "manual" else
+                             f"{game['name']} is already in the library")
         except (ValueError, OSError) as e:
             self.result.emit("warn", f"Game not added: {e}")
         self._emit_library()
@@ -340,8 +348,15 @@ class Backend(QObject):
     @Slot(bool)
     def set_overlay_auto(self, on: bool) -> None:
         self.library.overlay_auto = bool(on)
+        self._keep_setting(self.library.save)
+
+    @Slot(str, str)
+    def set_overlay_look(self, size: str, corner: str) -> None:
+        self._keep_setting(lambda: self.library.set_overlay_look(size, corner))
+
+    def _keep_setting(self, save) -> None:
         try:
-            self.library.save()
+            save()
         except OSError as e:
             self.result.emit("error", f"Could not save the setting: {e}")
         self._emit_library()

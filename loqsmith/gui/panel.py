@@ -225,7 +225,6 @@ class QuickPanel(QWidget):
         lay.addWidget(self.paused_row)
 
         self.status = controls.label("", wrap=True)
-        self.status.setTextFormat(Qt.PlainText)
         self.status.setContentsMargins(6, 2, 6, 2)
         self.status.hide()
         lay.addWidget(self.status)

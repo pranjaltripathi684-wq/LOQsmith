@@ -15,6 +15,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 # ---- stub Windows-only modules before importing loqsmith ----
 sys.modules.setdefault("pythoncom", types.SimpleNamespace(CoInitialize=lambda: None,
@@ -25,7 +26,7 @@ sys.modules.setdefault("win32com", _win32com)
 sys.modules.setdefault("win32com.client", _win32com.client)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from loqsmith import journal, machine, power, safety, tuning, watchdog  # noqa: E402
+from loqsmith import journal, library, machine, power, safety, tuning, watchdog  # noqa: E402
 from loqsmith.features import decode  # noqa: E402
 from loqsmith.wmi_client import WmiError  # noqa: E402
 
@@ -85,6 +86,16 @@ class FakeWmi:
         raise WmiError(f"unexpected call {cls}.{method}")
 
 
+class NothingInstalled:
+    """The registry of a PC without launchers and games."""
+
+    def value(self, _hive, _path, _name):
+        return None
+
+    def subkeys(self, _hive, _path):
+        return []
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -94,6 +105,11 @@ class Base(unittest.TestCase):
         safety.SNAPSHOT = state / "snapshot.json"
         # automatic-profile rules and state go to this test's folder, never the real one
         os.environ["LOQSMITH_USER_DIR"] = str(state / "user")
+        # the app looks for games by itself: not on the PC that the tests run on
+        for away in (patch.object(library, "WinRegistry", NothingInstalled),
+                     patch.dict(os.environ, {"ProgramData": str(state / "ProgramData")})):
+            away.start()
+            self.addCleanup(away.stop)
         self.conflicts = []
         safety.running_conflicts = lambda: list(self.conflicts)
         # the laptop the simulated firmware comes from, whatever these tests run on

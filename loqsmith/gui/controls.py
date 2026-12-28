@@ -8,6 +8,7 @@ in (dress). Who moves through the app with the Tab key sees a white ring around 
 that has the focus.
 """
 import contextlib
+import html
 import math
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
@@ -38,9 +39,16 @@ def dress(window: QWidget, mode_name: str | None) -> bool:
     return True
 
 
+def tip(words: str) -> str:
+    """For a tooltip with words that are not ours, such as the name of a game. Qt would take some
+    for HTML and load the pictures they name, even from another computer."""
+    return f"<qt>{html.escape(words)}</qt>" if "<" in words else words
+
+
 def label(words: str = "", kind: str = "", wrap: bool = False) -> QLabel:
     """kind: h2 (heading of a group), name (of a setting), dim (small print), warn, or text."""
     w = QLabel(words, objectName=kind)
+    w.setTextFormat(Qt.PlainText)            # never HTML: see tip
     w.setWordWrap(wrap)
     w.setFont({"h2": theme.font(16, 600), "name": theme.font(14, 500),
                "dim": theme.body(12)}.get(kind) or theme.body(13))
@@ -85,7 +93,7 @@ class Short(QLabel):
         room, box = self._icon_room(), QRectF(self.contentsRect())
         words = QFontMetricsF(self.font()).elidedText(self.text(), self.cut,
                                                       box.width() - room)
-        self.setToolTip(self.text() if words != self.text() else "")
+        self.setToolTip(tip(self.text()) if words != self.text() else "")
         p = _painter(self)
         p.setFont(self.font())
         p.setPen(self.color)
@@ -103,6 +111,7 @@ class Nothing(QLabel):
     def __init__(self, icon: str):
         super().__init__()
         self.icon_name = icon
+        self.setTextFormat(Qt.PlainText)
         self.setFont(theme.body(13))
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802

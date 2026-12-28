@@ -7,8 +7,9 @@ package's own Python:
 
 service: everything the service imports is there, PySide6 is not visible to it, and pywin32
          does not read its cache from the temp folder.
-app:     the panel and the full window can be drawn, and a JPEG game cover loads. Nothing is
-         shown on screen, and neither the service nor the hardware is contacted.
+app:     the panel and the full window can be drawn, and game logos load in every format that
+         launchers keep them in. Nothing is shown on screen, and neither the service nor the
+         hardware is contacted.
 Both:    every program library in use comes from the package or from Windows. That catches a
          file missing from the package that this PC happens to have somewhere else. Microsoft's
          C++ libraries must come from the package even though they may also be in Windows:
@@ -88,13 +89,14 @@ def check_app(root: str) -> None:
         if widget.grab().isNull():
             raise SystemExit(f"{make.__name__} could not be drawn")
     tray.QLocalServer(app)
-    # game covers from Steam are JPEGs, which Qt reads through a plugin
-    image, data = QImage(8, 8, QImage.Format_RGB32), QByteArray()
+    image = QImage(8, 8, QImage.Format_RGB32)
     image.fill(0)
-    out = QBuffer(data)
-    out.open(QIODevice.WriteOnly)
-    if not image.save(out, "JPG") or QImage.fromData(data, "JPG").isNull():
-        raise SystemExit("JPEG pictures (game covers) do not load")
+    for kind in ("PNG", "JPG", "ICO"):                # Qt reads the last two through a plugin
+        data = QByteArray()
+        out = QBuffer(data)
+        out.open(QIODevice.WriteOnly)
+        if not image.save(out, kind) or QImage.fromData(data, kind).isNull():
+            raise SystemExit(f"{kind} pictures (game logos) do not load")
     os.rmdir(os.environ["LOQSMITH_USER_DIR"])
 
 

@@ -28,6 +28,7 @@ POLL_OPEN_MS = 2000     # panel visible: live readings incl. GPU power
 POLL_CLOSED_MS = 5000   # panel hidden: mode + temperatures only (lets the dGPU sleep)
 RULES_MS = 2000         # automatic profiles: power source and running apps (cheap checks)
 OVERLAY_MS = 1000       # performance overlay showing: refresh every second
+GAMES_MS = 300_000      # look for new games every five minutes
 QUIT_WAIT_MS = 3000     # how long quitting waits for a slow service
 
 
@@ -66,10 +67,12 @@ class TrayApp(QObject):
     _rules_tick = Signal()
     _send_rules = Signal()
     _scan_games = Signal()
+    _look_for_games = Signal()
     _add_game = Signal(str, str)
     _hide_game = Signal(str)
     _unhide_games = Signal()
     _overlay_auto = Signal(bool)
+    _overlay_look = Signal(str, str)
     _send_library = Signal()
 
     def __init__(self, app: QApplication, backend: Backend, use_tray: bool = True):
@@ -79,6 +82,8 @@ class TrayApp(QObject):
         self.osd = Osd()
         self.overlay = Overlay()
         self.overlay_auto = False      # show the overlay while a library game runs
+        self.overlay_chosen = {}       # what was clicked about the overlay since the start
+        self.game_now = ""             # the library game that runs
         self.state: dict = {}
 
         # worker thread
@@ -108,10 +113,12 @@ class TrayApp(QObject):
         self._send_rules.connect(self.backend.send_automation)
         self.backend.automation_state.connect(self.panel.update_automation)
         self._scan_games.connect(self.backend.scan_library)
+        self._look_for_games.connect(self.backend.look_for_games)
         self._add_game.connect(self.backend.add_game)
         self._hide_game.connect(self.backend.hide_game)
         self._unhide_games.connect(self.backend.unhide_games)
         self._overlay_auto.connect(self.backend.set_overlay_auto)
+        self._overlay_look.connect(self.backend.set_overlay_look)
         self._send_library.connect(self.backend.send_library)
         self.backend.state.connect(self.overlay.update_state)
         self.backend.state.connect(self.osd.update_state)
@@ -156,7 +163,15 @@ class TrayApp(QObject):
         self.rules_timer.timeout.connect(lambda: self._ask("rules", self._rules_tick))
         self.rules_timer.start(RULES_MS)
         self._send_rules.emit()
+        # the games known from last time at once, then a look for new ones, now and then again
         self._send_library.emit()
+        self.games_timer = QTimer(self)
+        self.games_timer.timeout.connect(self.look_for_games)
+        self.games_timer.start(GAMES_MS)
+        self.look_for_games()
+
+    def look_for_games(self) -> None:
+        self._ask("games", self._look_for_games)
 
     def _ask(self, what: str, question: Signal) -> None:
         """For the timers. While the service is slow, the last question of this kind may still
@@ -252,12 +267,41 @@ class TrayApp(QObject):
         self.on_panel_visible()
 
     def on_library(self, data: dict) -> None:
-        self.overlay_auto = bool(data.get("overlay_auto"))
+        """With the overlay's settings as they were saved. What was clicked since then counts
+        more: the worker saves it, but it can be busy for seconds, and what it sends meanwhile
+        still has the old ones."""
+        data = {**data, **self.overlay_chosen}
+        self.overlay.set_look(data["overlay_size"], data["overlay_corner"])
+        self._set_overlay_auto(bool(data["overlay_auto"]))
+        if self.window is not None:
+            self.window.games_page.update_library(data)
+
+    def choose_overlay_auto(self, on: bool) -> None:
+        self.overlay_chosen["overlay_auto"] = on
+        self._set_overlay_auto(on)
+        self._overlay_auto.emit(on)
+
+    def choose_overlay_look(self, size: str, corner: str) -> None:
+        self.overlay_chosen.update(overlay_size=size, overlay_corner=corner)
+        self.overlay.set_look(size, corner)
+        self._overlay_look.emit(size, corner)
+
+    def _set_overlay_auto(self, on: bool) -> None:
+        if on != self.overlay_auto:
+            self.overlay_auto = on
+            self._overlay_with_the_game()
 
     def on_game_running(self, name: str) -> None:
-        if name and self.overlay_auto and not self.overlay.isVisible():
+        self.game_now = name
+        self._overlay_with_the_game()
+
+    def _overlay_with_the_game(self) -> None:
+        """Only when a game starts or ends, or the setting changes meanwhile. At any other time
+        an overlay that was put away by hand would come back."""
+        wanted = bool(self.game_now) and self.overlay_auto
+        if wanted and not self.overlay.isVisible():
             self.set_overlay(True, auto=True)
-        elif not name and self.overlay.isVisible() and self.overlay.auto:
+        elif not wanted and self.overlay.isVisible() and self.overlay.auto:
             self.set_overlay(False)
 
     def on_window_visible(self, visible: bool) -> None:
@@ -322,12 +366,13 @@ class TrayApp(QObject):
         w.request_rules.connect(self._set_rules)
         self.backend.automation_state.connect(w.update_automation)
         w.request_scan_games.connect(self._scan_games)
+        w.request_look_for_games.connect(self.look_for_games)
         w.request_add_game.connect(self._add_game)
         w.request_hide_game.connect(self._hide_game)
         w.request_unhide_games.connect(self._unhide_games)
-        w.request_overlay_auto.connect(self._overlay_auto)
+        w.request_overlay_auto.connect(self.choose_overlay_auto)
+        w.request_overlay_look.connect(self.choose_overlay_look)
         w.game_launched.connect(lambda name: self.osd.show_message("game", "Starting", name))
-        self.backend.library_state.connect(w.games_page.update_library)
         w.visibility_changed.connect(self.on_window_visible)
         self.backend.details.connect(w.update_details)
         self.backend.result.connect(w.show_result)
@@ -349,8 +394,8 @@ class TrayApp(QObject):
     def stop(self) -> bool:
         """Take everything off the screen and end the worker thread. False if it still waits
         for an answer of the service."""
-        self.timer.stop()
-        self.rules_timer.stop()
+        for timer in (self.timer, self.rules_timer, self.games_timer):
+            timer.stop()
         for w in (self.overlay, self.osd, self.panel, self.window, self.tray):
             if w is not None:
                 w.hide()

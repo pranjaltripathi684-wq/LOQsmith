@@ -182,7 +182,7 @@ class HistoryPage(Page):
                      RESULTS.get(result, (result,))[0], note_of(entry))
             for c, words in enumerate(cells):
                 item = QTableWidgetItem(words)
-                item.setToolTip(words)
+                item.setToolTip(controls.tip(words))
                 item.setForeground(QColor(theme.TEXT if c in (1, 2) else theme.SOFT))
                 if c == 3 and result in RESULTS:
                     item.setIcon(self._icon(result))

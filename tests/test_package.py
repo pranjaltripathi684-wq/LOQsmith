@@ -197,6 +197,7 @@ class TestBuild(Base):
             "runtime/Lib/site-packages/win32/win32pipe.pyd",
             "runtime/Lib/site-packages/win32com/gen_py/dicts.dat",   # not in the temp folder
             "qt/PySide6/QtCore.pyd", "qt/PySide6/plugins/imageformats/qjpeg.dll",
+            "qt/PySide6/plugins/imageformats/qico.dll",
             "qt/shiboken6/Shiboken.pyd", "tools/PresentMon.exe",
             "loqsmith/ops.py", "loqsmith/gui/app.py", "loqsmith/service/pipe.py",
             "run_service.py", "run_app.py", "run_cli.py", "run_setup.py", "loqsmith.cmd",

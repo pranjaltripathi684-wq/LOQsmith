@@ -1,114 +1,49 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pranjal Tripathi
-"""The Games page: the game library with cover art, Play, and one-click game profiles."""
+"""The Games page: every game on this PC as its logo, the launchers, Play, one-click game
+profiles, and how the performance overlay looks."""
 from pathlib import Path
 
-from PySide6.QtCore import QFileInfo, QPointF, QRect, QRectF, QSize, Qt, QUrl, Signal, Slot
-from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QFontMetricsF, QImage,
-                           QLinearGradient, QPainter, QPainterPath, QPixmap)
-from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFileIconProvider, QHBoxLayout,
-                               QLineEdit, QListWidget, QListWidgetItem, QStyle,
+from PySide6.QtCore import QRectF, QSize, Qt, QUrl, Signal, Slot
+from PySide6.QtGui import QColor, QDesktopServices, QLinearGradient, QPainter, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
+                               QListWidget, QListWidgetItem, QSizePolicy, QStyle,
                                QStyledItemDelegate, QVBoxLayout, QWidget)
 
 from .. import library
-from . import controls, icons, theme
+from . import controls, theme
+from .logos import ROUND, Logos
 from .pages import Scroll, column
-from .theme import col, mix, pen
+from .theme import mix, pen
 
-COVER = QSize(120, 180)
-TILE = QSize(COVER.width() + 20, COVER.height() + 58)      # with the room for its name
-SOURCE_COLORS = {"steam": "#62b6ea", "epic": "#dfe7ee", "gog": "#b06cf2", "ubisoft": "#4c8dff",
-                 "manual": "#5fc9b8"}
-KEY, PROFILE = Qt.UserRole, Qt.UserRole + 1
+FACE, LIGHT = 120, 10                        # a game's tile, and how far its light reaches
+TILE = QSize(FACE + 2 * LIGHT, FACE + 2 * LIGHT)
+LOGO = 88                                    # what a logo gets of the tile
+KEY, PICTURE = Qt.UserRole, Qt.UserRole + 1
+HIDE = {False: ("Hide", "Leave this game out of the list. “Show hidden” above brings it back."),
+        True: ("Remove", "Take this game out of the library. “Add game…” brings it back.")}
 
 
-def _initials(name: str) -> str:
+def initials(name: str) -> str:
     words = [w for w in name.replace(":", " ").split() if w[:1].isalnum()]
     return "".join(w[0] for w in words[:2]).upper() or "?"
 
 
-def cover_pixmap(game: dict, provider: QFileIconProvider | None = None,
-                 ratio: float = 1.0) -> QPixmap:
-    """The game's cover from the launcher's own cache, or a drawn one. ratio: the screen's
-    pixels per unit, so that it is sharp at 125 % too."""
-    size = QSize(round(COVER.width() * ratio), round(COVER.height() * ratio))
-    path = game.get("cover")
-    picture = QImage(path) if path and Path(path).is_file() else QImage()
-    if picture.isNull():
-        picture = _drawn_cover(game, provider, size, ratio)
-    else:
-        picture = picture.scaled(size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-        picture = picture.copy((picture.width() - size.width()) // 2,
-                               (picture.height() - size.height()) // 2,
-                               size.width(), size.height())
-    picture.setDevicePixelRatio(1)
-    out = QPixmap(size)
-    out.fill(Qt.transparent)
-    p = QPainter(out)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QBrush(picture))
-    p.drawRoundedRect(QRectF(0, 0, size.width(), size.height()), 8 * ratio, 8 * ratio)
-    p.end()
-    out.setDevicePixelRatio(ratio)
-    return out
-
-
-def _drawn_cover(game: dict, provider: QFileIconProvider | None, size: QSize,
-                 ratio: float) -> QImage:
-    """For a game without a cover: its initials as light above a floor of lines, like the
-    laptop on the Dashboard, and the program's own icon if there is one."""
-    w, h, tint = COVER.width(), COVER.height(), QColor(
-        SOURCE_COLORS.get(game.get("source"), SOURCE_COLORS["manual"]))
-    picture = QImage(size, QImage.Format_ARGB32_Premultiplied)
-    p = QPainter(picture)
-    p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-    p.scale(size.width() / w, size.height() / h)
-    shade = QLinearGradient(0, 0, 0, h)
-    for at, part in ((0, 0.30), (0.62, 0.07), (1, 0.20)):
-        shade.setColorAt(at, mix(theme.WELL, tint, part))
-    p.fillRect(QRectF(0, 0, w, h), shade)
-    floor, horizon = QPainterPath(), h * 0.66
-    for i in range(-9, 10):                            # lines towards the horizon
-        floor.moveTo(w / 2 + i * 7, horizon)
-        floor.lineTo(w / 2 + i * 34, h)
-    for i in range(6):                                 # and across, closer further away
-        y = horizon + (h - horizon) * (i / 5) ** 2
-        floor.moveTo(0, y)
-        floor.lineTo(w, y)
-    p.setPen(pen(tint, 0.30, 0.8))
-    p.drawPath(floor)
-    launch, middle = game.get("launch") or "", 0.42
-    if provider is not None and launch.lower().endswith(".exe") and Path(launch).is_file():
-        provider.icon(QFileInfo(launch)).paint(p, QRect((w - 48) // 2, 26, 48, 48))
-        middle = 0.55
-    font, letters = theme.font(46, 650), QPainterPath()
-    m, words = QFontMetricsF(font), _initials(str(game.get("name") or ""))
-    letters.addText(QPointF((w - m.horizontalAdvance(words)) / 2, h * middle + m.capHeight() / 2),
-                    font, words)
-    theme.glow(p, letters, tint, 9, 0.5)
-    p.fillPath(letters, mix(tint, "#ffffff", 0.35))
-    p.setFont(theme.font(12, 450))
-    p.setPen(mix(tint, "#ffffff", 0.25))
-    p.drawText(QRectF(0, h - 28, w, 20), Qt.AlignCenter,
-               library.SOURCES.get(game.get("source"), ""))
-    p.end()
-    return picture
-
-
-def name_lines(name: str, m: QFontMetricsF, room: float) -> list[str]:
-    """The name in at most two lines; what does not fit ends in "…"."""
-    if m.horizontalAdvance(name) <= room:
-        return [name]
-    words, first = name.split(), ""
-    while words and m.horizontalAdvance(f"{first} {words[0]}".strip()) <= room:
-        first = f"{first} {words.pop(0)}".strip()
-    rest = m.elidedText(" ".join(words), Qt.ElideRight, room)
-    return [first, rest] if first else [rest]
+def draw_logo(p: QPainter, box: QRectF, logo: QPixmap | None, name: str) -> None:
+    """Fill the box with the logo as soon as it is there. A game or launcher without any
+    picture shows its initials: an empty tile would say nothing."""
+    if logo is None:
+        return
+    if not logo.isNull():
+        p.drawPixmap(box.topLeft(), logo)
+        return
+    p.setFont(theme.font(box.height() / 3, 650))
+    p.setPen(QColor(theme.SOFT))
+    p.drawText(box, Qt.AlignCenter | Qt.TextSingleLine, initials(name))
 
 
 class Shelf(QListWidget):
-    """The covers, in as many columns as fit. They share the whole width."""
+    """The games, in as many columns as fit. They share the whole width."""
 
     def __init__(self):
         super().__init__()
@@ -131,9 +66,9 @@ class Shelf(QListWidget):
         super().resizeEvent(e)
 
 
-class CoverDelegate(QStyledItemDelegate):
-    """Draws one game: its cover, a light around the chosen one, a sign on a cover whose
-    game has a profile, and the name."""
+class LogoDelegate(QStyledItemDelegate):
+    """Draws one game: a plate with its logo, and light around the chosen one. The name is
+    read out by a screen reader and shown under the mouse."""
 
     def __init__(self, page: "GamesPage"):
         super().__init__(page)
@@ -148,38 +83,53 @@ class CoverDelegate(QStyledItemDelegate):
                          | QPainter.SmoothPixmapTransform)
         chosen = bool(option.state & QStyle.State_Selected)
         hover = bool(option.state & QStyle.State_MouseOver)
-        tint, area = controls.accent(self.page), QRectF(option.rect)
-        box = QRectF(area.center().x() - COVER.width() / 2, area.y() + 11,
-                     COVER.width(), COVER.height())
-        edge = theme.rounded(box, 8)
+        tint, box = controls.accent(self.page), QRectF(0, 0, FACE, FACE)
+        box.moveCenter(QRectF(option.rect).center())
+        edge = theme.rounded(box, FACE * ROUND)
         if chosen:
-            theme.glow(p, edge, tint, 10, 1)
-        p.drawPixmap(box.topLeft(), self.page.cover_of(index.data(KEY)))
+            theme.glow(p, edge, tint, LIGHT, 1)
+        shade = QLinearGradient(box.topLeft(), box.bottomLeft())
+        shade.setColorAt(0, mix(theme.CARD, theme.STEEL, 0.1))
+        shade.setColorAt(1, theme.CARD)
+        p.fillPath(edge, shade)
+        draw_logo(p, box, self.page.logos.get(index.data(PICTURE), FACE, LOGO,
+                                              self.page.devicePixelRatioF()),
+                  index.data(Qt.DisplayRole))
         p.setBrush(Qt.NoBrush)
         p.setPen(pen(tint, 1, 2.2) if chosen else pen(theme.GLASS, 0.75 if hover else 0.25, 1))
         p.drawPath(edge)
-        if index.data(PROFILE):
-            sign = QRectF(box.right() - 29, box.top() + 7, 22, 22)
-            p.setBrush(col(theme.WELL, 0.88))
-            p.setPen(pen(tint, 1, 1.2))
-            p.drawEllipse(sign)
-            icons.draw(p, "rule", sign.adjusted(4.5, 4.5, -4.5, -4.5), tint, 1.5)
-        font = theme.body(13)
-        m = QFontMetricsF(font)
-        p.setFont(font)
-        p.setPen(QColor(theme.TEXT if chosen or hover else theme.SOFT))
-        for i, line in enumerate(name_lines(index.data(Qt.DisplayRole), m, area.width() - 8)):
-            p.drawText(QRectF(area.x() + 4, box.bottom() + 7 + i * m.height(), area.width() - 8,
-                              m.height()), Qt.AlignHCenter | Qt.TextSingleLine, line)
         p.restore()
+
+
+class LauncherButton(controls.Button):
+    """A launcher as its logo. A click opens it."""
+
+    tall, radius, LOGO = 40, 10, 30
+
+    def __init__(self, launcher: dict, logos: Logos):
+        super().__init__(tip=f"Open {launcher['name']}")
+        self.setAccessibleName(self.toolTip())
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.launcher, self.logos = launcher, logos
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(self.tall, self.tall) + 2 * QSize(controls.GLOW, controls.GLOW)
+
+    def draw_content(self, p: QPainter, box: QRectF, _ink: QColor) -> None:
+        place = QRectF(0, 0, self.LOGO, self.LOGO)
+        place.moveCenter(box.center())
+        draw_logo(p, place, self.logos.get(self.launcher["logo"], self.LOGO, self.LOGO,
+                                           self.devicePixelRatioF()), self.launcher["name"])
 
 
 class GamesPage(QWidget):
     request_scan = Signal()
+    request_look = Signal()                 # for new games only
     request_add = Signal(str, str)          # program path, name
     request_hide = Signal(str)              # game key
     request_unhide = Signal()
     request_overlay_auto = Signal(bool)
+    request_overlay_look = Signal(str, str)  # size, corner
     launched = Signal(str)                  # game name (for the popup)
 
     def __init__(self, parent=None, starter=None):
@@ -188,8 +138,8 @@ class GamesPage(QWidget):
         self.rules: list[dict] = []
         self.profiles = None                # AutomationPage, for one-click profiles
         self._starter = starter             # tests replace how games are started
-        self._covers: dict[tuple, QPixmap] = {}
-        self._provider = QFileIconProvider()
+        self.logos = Logos(self)
+        self.logos.arrived.connect(self._draw_logos)
         self._scanned_once = False
         lay = column(self)
 
@@ -199,6 +149,9 @@ class GamesPage(QWidget):
         self.search.setFont(theme.body(13))
         self.search.setMinimumHeight(32)
         self.search.textChanged.connect(self._fill)
+        self.unhide_btn = controls.Button("Show hidden")
+        self.unhide_btn.clicked.connect(self.request_unhide)
+        self.unhide_btn.hide()
         self.source = controls.Combo()
         self.source.setAccessibleName("Which launcher's games are shown")
         self.source.addItem("All launchers", "")
@@ -210,6 +163,7 @@ class GamesPage(QWidget):
         add = controls.Button("Add game…", tip="For a game that no launcher knows")
         add.clicked.connect(self._pick_program)
         bar.addWidget(self.search, 1)
+        bar.addWidget(self.unhide_btn)
         bar.addWidget(self.source)
         bar.addWidget(self.rescan_btn)
         bar.addWidget(add)
@@ -218,9 +172,14 @@ class GamesPage(QWidget):
         body = QHBoxLayout()
         body.setSpacing(12)
         shelf = controls.card()
-        inside = column(shelf, 0, (8, 8, 4, 8))
+        inside = column(shelf, 0, (8, 2, 4, 8))
+        inside.addLayout(self._make_launchers())
+        line = QFrame(objectName="line")
+        line.setFixedHeight(1)
+        inside.addWidget(line)
+        inside.addSpacing(6)
         self.grid = Shelf()
-        self.grid.setItemDelegate(CoverDelegate(self))
+        self.grid.setItemDelegate(LogoDelegate(self))
         self.grid.currentItemChanged.connect(lambda *_: self._show_selected())
         self.grid.itemDoubleClicked.connect(lambda *_: self.play())
         self.empty = controls.Nothing("games")
@@ -230,21 +189,54 @@ class GamesPage(QWidget):
         body.addWidget(self._make_details())
         lay.addLayout(body, 1)
 
-        foot = QHBoxLayout()
+        lay.addLayout(self._make_overlay_choices())
+        self._fill()
+
+    def _make_launchers(self) -> QHBoxLayout:
+        """Above the games: the launchers, and how many games there are."""
+        row = QHBoxLayout()
+        row.setContentsMargins(10, 0, 8, 0)
+        row.setSpacing(0)
+        self.launchers: dict[str, LauncherButton] = {}
+        self.launchers_title = controls.Short("Launchers", theme.body(12), theme.DIM)
+        self.launchers_title.hide()
+        self.launcher_row = QHBoxLayout()
+        self.launcher_row.setContentsMargins(2, 0, 0, 0)
+        self.count = controls.Short(font=theme.body(12), color=theme.DIM)
+        self.count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.count.setMinimumHeight(LauncherButton.tall + 2 * controls.GLOW)
+        row.addWidget(self.launchers_title)
+        row.addLayout(self.launcher_row)
+        row.addWidget(self.count, 1)
+        return row
+
+    def _make_overlay_choices(self) -> QHBoxLayout:
+        tip = ("To see the overlay now, right-click the LOQsmith icon next to the clock and pick "
+               "“Performance overlay”.")
+        row = QHBoxLayout()
+        row.setSpacing(8)
         self.overlay_auto = controls.Check(
             "Show the performance overlay while I play",
             "It comes up when a game from this library starts and goes when the game ends")
         self.overlay_auto.toggled.connect(self.request_overlay_auto)
-        self.count = controls.label("", "dim")
-        self.unhide_btn = controls.Button("Show hidden")
-        self.unhide_btn.clicked.connect(self.request_unhide)
-        self.unhide_btn.hide()
-        foot.addWidget(self.overlay_auto)
-        foot.addStretch()
-        foot.addWidget(self.count)
-        foot.addWidget(self.unhide_btn)
-        lay.addLayout(foot)
-        self._fill()
+        self.overlay_size = controls.Segments(
+            [(key, library.OVERLAY_SIZES[key]) for key in ("fps", "line", "full")], stretch=False)
+        self.overlay_size.setToolTip(tip)
+        self.overlay_corner = controls.Combo()
+        self.overlay_corner.setAccessibleName("Corner of the screen for the overlay")
+        self.overlay_corner.setToolTip(tip)
+        for key, words in library.OVERLAY_CORNERS.items():
+            self.overlay_corner.addItem(words, key)
+        self._show_overlay_look(next(iter(library.OVERLAY_SIZES)),
+                                next(iter(library.OVERLAY_CORNERS)))
+        self.overlay_size.chosen.connect(self._overlay_look_chosen)
+        self.overlay_corner.activated.connect(self._overlay_look_chosen)
+        row.addWidget(self.overlay_auto)
+        row.addSpacing(6)
+        row.addWidget(self.overlay_size)
+        row.addWidget(self.overlay_corner)
+        row.addStretch()
+        return row
 
     def _make_details(self) -> QWidget:
         card = controls.card()
@@ -276,9 +268,7 @@ class GamesPage(QWidget):
                 ("play", self.play, controls.Button("Play", main=True), keys),
                 ("profile", self.make_profile, controls.Button("Make a profile"), keys),
                 ("folder", self.open_folder, controls.Link("Open folder"), small),
-                ("hide", self.hide_game, controls.Link(
-                    "Hide", "Leave this game out of the library. “Show hidden” brings it back."),
-                 small)):
+                ("hide", self.hide_game, controls.Link(*HIDE[False]), small)):
             b.clicked.connect(slot)
             place.addWidget(b)
             self.buttons[key] = b
@@ -294,47 +284,71 @@ class GamesPage(QWidget):
         self.message.setText(words)
         self.message.setVisible(bool(words))
 
-    def cover_of(self, key: str) -> QPixmap:
-        """Each cover is made once, when it is first seen: again on a screen with another
-        scale, and when the launcher has a (new) picture."""
-        game = next(g for g in self.games if g["key"] == key)
-        which = (key, game.get("cover"), self.devicePixelRatioF())
-        if which not in self._covers:
-            self._covers[which] = cover_pixmap(game, self._provider, which[2])
-        return self._covers[which]
+    def _draw_logos(self) -> None:
+        self.grid.viewport().update()
+        for button in self.launchers.values():
+            button.update()
 
     # ---- from the backend / window ---------------------------------------------------
 
     @Slot(dict)
     def update_library(self, data: dict) -> None:
-        self.games = list(data.get("games") or [])
+        """Comes every few minutes. What has not changed is left alone, so that the list does
+        not move while somebody reads it."""
         self.overlay_auto.blockSignals(True)
         self.overlay_auto.setChecked(bool(data.get("overlay_auto")))
         self.overlay_auto.blockSignals(False)
-        n, hidden = len(self.games), data.get("hidden") or 0
-        when = (data.get("scanned") or "")[11:16]
-        self.count.setText(", ".join(filter(None, [
-            f"{n} game{'s' * (n != 1)}" if n else "", f"{hidden} hidden" if hidden else "",
-            f"scanned at {when}" if when else ""])))
+        self._show_overlay_look(data.get("overlay_size"), data.get("overlay_corner"))
+        self._show_launchers(data.get("launchers") or [])
+        games, hidden = list(data.get("games") or []), data.get("hidden") or 0
+        count = f"{len(games) or 'No'} game{'s' * (len(games) != 1)}"
+        self.count.setText(count if games else "")
+        self.unhide_btn.setText(f"Show hidden ({hidden})")
         self.unhide_btn.setVisible(bool(hidden))
+        if games != self.games:
+            self.games = games
+            self._fill()
+        rescanned = not self.rescan_btn.isEnabled()
+        if rescanned:
+            self.rescan_btn.setEnabled(True)
+            self.logos.forget()
+            self._draw_logos()
+            self._tell(f"{count} found.")
         if data.get("problems"):
             self._tell("Not read: " + "; ".join(data["problems"]))
-        self.rescan_btn.setEnabled(True)
-        self._fill()
+
+    def _overlay_look_chosen(self, _which) -> None:
+        size = next(key for key, b in self.overlay_size.buttons.items() if b.isChecked())
+        self.request_overlay_look.emit(size, self.overlay_corner.currentData())
+
+    def _show_overlay_look(self, size: str, corner: str) -> None:
+        self.overlay_size.choose(size)
+        self.overlay_corner.setCurrentIndex(self.overlay_corner.findData(corner))
+
+    def _show_launchers(self, launchers: list[dict]) -> None:
+        if launchers == [b.launcher for b in self.launchers.values()]:
+            return
+        for button in self.launchers.values():
+            self.launcher_row.removeWidget(button)
+            button.hide()
+            button.deleteLater()
+        self.launchers = {}
+        for launcher in launchers:
+            button = LauncherButton(launcher, self.logos)
+            button.clicked.connect(lambda _=False, b=button: self.open_launcher(b.launcher))
+            self.launcher_row.addWidget(button)
+            self.launchers[launcher["key"]] = button
+        self.launchers_title.setVisible(bool(launchers))
 
     @Slot(list)
     def set_rules(self, rules: list) -> None:
         self.rules = list(rules)
-        games = {g["key"]: g for g in self.games}
-        for item in map(self.grid.item, range(self.grid.count())):
-            item.setData(PROFILE, self.profile_rule(games[item.data(KEY)]) is not None)
         self._show_selected()
 
     def showEvent(self, event):  # noqa: N802 - Qt name
         super().showEvent(event)
-        if not self._scanned_once:          # look for games the first time the tab opens
-            self._scanned_once = True
-            self.request_scan.emit()
+        (self.request_look if self._scanned_once else self.request_scan).emit()
+        self._scanned_once = True
 
     # ---- list ------------------------------------------------------------------------
 
@@ -349,17 +363,19 @@ class GamesPage(QWidget):
                 continue
             item = QListWidgetItem(game["name"])
             item.setData(KEY, game["key"])
-            item.setData(PROFILE, self.profile_rule(game) is not None)
-            item.setToolTip(f"{game['name']} ({library.SOURCES.get(game['source'], '')})")
+            item.setData(PICTURE, game.get("logo"))
+            item.setToolTip(controls.tip(
+                f"{game['name']} ({library.SOURCES.get(game['source'], '')})"))
             self.grid.addItem(item)
             if keep and game["key"] == keep["key"]:
                 self.grid.setCurrentItem(item)
         found = self.grid.count() > 0
         self.grid.setVisible(found)
         self.empty.setVisible(not found)
+        *names, last = (name for key, name in library.SOURCES.items() if key != "manual")
         self.empty.setText(
-            "No games found yet. LOQsmith looks in Steam, Epic Games, GOG and Ubisoft Connect. "
-            "Add any other game with “Add game…”." if not self.games else
+            f"No games found yet. LOQsmith finds games from {', '.join(names)} and {last} by "
+            "itself. Add any other game with “Add game…”." if not self.games else
             f"No game matches “{self.search.text().strip()}”." if text else
             f"No games found from {self.source.currentText()}.")
         self._show_selected()
@@ -400,20 +416,28 @@ class GamesPage(QWidget):
                                  "game runs and puts them back afterwards.")
             self.buttons["profile"].setText("Make a profile")
         self.buttons["folder"].setEnabled(bool(game.get("folder")))
+        words, tip = HIDE[game["source"] == "manual"]
+        self.buttons["hide"].setText(words)
+        self.buttons["hide"].setToolTip(tip)
 
     # ---- actions ---------------------------------------------------------------------
 
     def play(self) -> None:
         game = self.selected()
-        if game is None:
-            return
+        if game is not None and self._start(library.launch, game, f"Starting {game['name']}…"):
+            self.launched.emit(game["name"])
+
+    def open_launcher(self, launcher: dict) -> None:
+        self._start(library.open_launcher, launcher["key"], f"Opening {launcher['name']}…")
+
+    def _start(self, start, what, words: str) -> bool:
         try:
-            library.launch(game, self._starter)
+            start(what, self._starter)
         except (ValueError, OSError) as e:
             self._tell(f"Could not start it: {e}")
-            return
-        self._tell(f"Starting {game['name']}…")
-        self.launched.emit(game["name"])
+            return False
+        self._tell(words)
+        return True
 
     def make_profile(self) -> None:
         game = self.selected()

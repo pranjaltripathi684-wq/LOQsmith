@@ -93,6 +93,24 @@ kernel documentation for the same interface.
 Open: whether the 55 W TGP takes effect under GPU load. `nvidia-smi` reports
 no power limit on this GPU, so check power draw while gaming.
 
+## CPU power limits: not taken on battery (journal, 2026-12-26, service 0.13.2)
+
+The first try, with the preset "Cooler" from the app's Tuning tab, in Custom mode. The laptop had been
+on battery for five minutes. Each value was read back at once.
+
+| Time | Tunable | Before | Written | Read back | |
+|---|---|---|---|---|---|
+| 16:49:41 | 01.01 CPU sPPT | 54 | 45 | 54 | not accepted |
+| 16:49:41 | 01.02 CPU SPL | 54 | 40 | 54 | not accepted |
+| 16:49:42 | 01.03 CPU fPPT | 65 | 55 | 65 | not accepted |
+| 16:49:42 | 02.01 GPU Dynamic Boost | 15 | 10 | 10 | applied |
+
+- `SetFeatureValue` reported no error for the three CPU limits. All three values are inside the
+  ranges that the firmware itself reports.
+- Seven seconds before, 02.01 had gone from 10 to 15 ("More GPU power"), so writing tunables did work.
+- Open: whether battery power is the reason, and whether the firmware takes the values later than
+  they were read back. Next try: with the charger plugged in.
+
 ## GPU power under load (2026-12-17, plugged in, WebGL stress at 98-99% load)
 
 | Run | Setting | GPU power | Clock | GPU temp |
@@ -169,6 +187,9 @@ roughly 25 s lag before temperatures fell suggests the EC applies a new table on
 schedule (or at the next temperature step); not measured precisely, since this BIOS
 reports no fan RPM.
 
+A curve drawn by hand on the app's Fans tab, `[3,4,5,6,7,7,7,8,8,8]`, was applied and read back on
+2026-12-27, 14:59:50, and `cool` again five seconds later (journal, service 0.13.2).
+
 ## Everyday controls (`probe_daily.py`, read-only, 2026-12-19, plugged in)
 
 | Control | Where | Reading | Notes |
@@ -209,12 +230,14 @@ rapid), Fn lock (on, off), keyboard light (levels 0 to 2). Win-key and touchpad 
   2.1 s, every 10 s. Both ran one after the other on the thread that also reads the firmware, so a
   simple `ping` took up to 4.7 s. Windows' service manager lists the same 127 services in 3 ms. Since
   0.13.2 the search asks there, `nvidia-smi` runs beside the rest, and PresentMon runs for 30 s after
-  the last request instead of 10. First run on hardware pending.
+  the last request instead of 10. First run: 2026-12-26, during Counter-Strike 2 (19:07:29-19:26:14 in the
+  journal), PresentMon ran from 19:08:23 to 19:23:22 without a stop (`service.log`).
 - Not checked yet: agreement with a game's own FPS counter, and Vulkan and OpenGL games.
 - When PresentMon is ended, its event-tracing session goes on until somebody ends that, too. On
   2026-12-24, 21:17, that failed once (service 0.11.0): Windows' `logman` had not answered after
   15 seconds, and the service gave up (`service.log`). Windows' own log
   (Kernel-EventTracing/Admin) shows the session still running at 21:20. It ended at the latest
   with the shutdown at 22:33. Since 0.13.2 the service asks Windows directly (`ControlTraceW`,
-  about 0.1 ms on this laptop when there is no such session) and tries up to four times. That it
-  ends a real session here: first run pending.
+  about 0.1 ms on this laptop when there is no such session) and tries up to four times. On 2026-12-26
+  PresentMon was ended twice (01:55:51 and 19:23:22), and `service.log` reports no trouble with
+  its session, which it would if all four tries had failed.
