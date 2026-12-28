@@ -86,10 +86,12 @@ class MainWindow(QWidget):
     request_refresh = Signal(int)
     request_rules = Signal(list)
     request_scan_games = Signal()
+    request_look_for_games = Signal()
     request_add_game = Signal(str, str)
     request_hide_game = Signal(str)
     request_unhide_games = Signal()
     request_overlay_auto = Signal(bool)
+    request_overlay_look = Signal(str, str)
     game_launched = Signal(str)
     visibility_changed = Signal(bool)
 
@@ -142,10 +144,12 @@ class MainWindow(QWidget):
         self.automation_page, self.history_page = AutomationPage(), HistoryPage()
         for signal, target in (
                 (self.games_page.request_scan, self.request_scan_games),
+                (self.games_page.request_look, self.request_look_for_games),
                 (self.games_page.request_add, self.request_add_game),
                 (self.games_page.request_hide, self.request_hide_game),
                 (self.games_page.request_unhide, self.request_unhide_games),
                 (self.games_page.request_overlay_auto, self.request_overlay_auto),
+                (self.games_page.request_overlay_look, self.request_overlay_look),
                 (self.games_page.launched, self.game_launched),
                 (self.tuning_page.request_features, self.request_features),
                 (self.tuning_page.request_preset, self.request_tuning_preset),

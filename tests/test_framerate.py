@@ -533,6 +533,7 @@ class TestOverlay(td.HardwareBase):
         self.assertEqual(min(y for _, y in graph_points([5, 900, 5], 10, 30)), 0)   # clipped
         self.assertEqual(graph_points([5], 10, 30), [])
         overlay = Overlay()
+        overlay.set_look("full", "top-left")
         overlay.update_state({})
         before = overlay.height()
         overlay.update_state({"fps": {"status": "ok", "fps": 60, "frames": [16.7] * 50}})

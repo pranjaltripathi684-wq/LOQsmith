@@ -205,10 +205,11 @@ class AutomationPage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent, objectName="page")
-        self.rules: list[dict] = []
+        self.rules: list[dict] = []     # with every change made here, read by the backend or not
+        self.shown: list[str] = []      # the id of the rule in each row of the table
+        self.sent = 0                   # how many lists went to the backend
         self.active: set[str] = set()
         self.rates: list[int] = []
-        self._select_after: str | None = None     # rule to select once the list comes back
         lay = column(self)
         lay.addWidget(controls.label(
             "Rules change settings by themselves, when you unplug or while a game runs, and put "
@@ -268,9 +269,11 @@ class AutomationPage(QWidget):
 
     @Slot(dict)
     def update_automation(self, data: dict) -> None:
-        selected = self._select_after or self.selected_id()
-        self._select_after = None
+        if data.get("read", self.sent) < self.sent:
+            return                      # from before the last change here; its answer follows
+        selected = self.selected_id()
         self.rules = [dict(r) for r in data.get("rules", [])]
+        self.shown = [r["id"] for r in self.rules]
         self.active = set(data.get("active", []))
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.rules))
@@ -288,7 +291,7 @@ class AutomationPage(QWidget):
             cells = [on, name]
             for words in (au.describe_when(r), does[:1].upper() + does[1:]):
                 cells.append(QTableWidgetItem(words))
-                cells[-1].setToolTip(words)
+                cells[-1].setToolTip(controls.tip(words))
             for c, item in enumerate(cells):
                 self.table.setItem(i, c, item)
             if r["id"] == selected:
@@ -315,7 +318,7 @@ class AutomationPage(QWidget):
 
     def selected_id(self) -> str | None:
         i = self.selected_row()
-        return self.rules[i]["id"] if 0 <= i < len(self.rules) else None
+        return self.shown[i] if 0 <= i < len(self.shown) else None
 
     def _sync_buttons(self) -> None:
         i = self.selected_row()
@@ -324,14 +327,18 @@ class AutomationPage(QWidget):
         self.buttons["add"].setEnabled(len(self.rules) < au.MAX_RULES)
 
     def _send(self, rules: list[dict]) -> None:
+        """Kept here at once, so that the next change builds on it. The backend can be busy for
+        seconds, and up to its answer the table shows the rules from before: that is why every
+        change goes by a rule's id and not by its row."""
+        self.rules = [dict(r) for r in rules]
+        self.sent += 1
         self.rules_changed.emit([dict(r) for r in rules])
 
     def _toggled(self, item: QTableWidgetItem) -> None:
-        if item.column() != 0 or not 0 <= item.row() < len(self.rules):
+        if item.column() != 0 or not 0 <= item.row() < len(self.shown):
             return
-        # kept here at once: a second quick click must not undo the first one
-        self.rules[item.row()]["enabled"] = item.checkState() == Qt.Checked
-        self._send(self.rules)
+        rid, on = self.shown[item.row()], item.checkState() == Qt.Checked
+        self._send([{**r, "enabled": on} if r["id"] == rid else r for r in self.rules])
 
     def _open(self, rule: dict | None) -> dict | None:
         self.dialog = RuleDialog(self, rule, sysinfo.apps_to_pick(), self.rates)
@@ -343,15 +350,8 @@ class AutomationPage(QWidget):
     def profile_for(self, game: dict, rule: dict | None = None) -> None:
         """A game's profile: edit its rule, or start a new one with the game's programs
         and sensible gaming settings filled in."""
-        if rule is not None:
-            i = next((i for i, r in enumerate(self.rules) if r["id"] == rule["id"]), -1)
-            if i >= 0:
-                changed = self._open(self.rules[i])
-                if changed:
-                    rules = list(self.rules)
-                    rules[i] = changed
-                    self._send(rules)
-                return
+        if rule is not None and self._edit(rule["id"]):
+            return
         draft = {"name": game["name"][:au.MAX_NAME], "enabled": True, "when": "app",
                  "apps": list(game.get("exes") or [])[:au.MAX_APPS],
                  "do": {"power_mode": "performance", "refresh_rate": "highest"}}
@@ -365,26 +365,27 @@ class AutomationPage(QWidget):
             self._send(self.rules + [new])
 
     def edit_rule(self) -> None:
-        i = self.selected_row()
-        if i < 0:
-            return
-        changed = self._open(self.rules[i])
+        self._edit(self.selected_id())
+
+    def _edit(self, rid: str | None) -> bool:
+        """False if there is no such rule."""
+        rule = next((r for r in self.rules if r["id"] == rid), None)
+        changed = self._open(rule) if rule else None
         if changed:
-            rules = list(self.rules)
-            rules[i] = changed
-            self._send(rules)
+            self._send([changed if r["id"] == rid else r for r in self.rules])
+        return rule is not None
 
     def delete_rule(self) -> None:
-        i = self.selected_row()
-        if i >= 0:
-            self._send(self.rules[:i] + self.rules[i + 1:])
+        rid = self.selected_id()
+        if rid:
+            self._send([r for r in self.rules if r["id"] != rid])
 
     def move_rule(self, step: int) -> None:
-        i = self.selected_row()
+        ids, rid = [r["id"] for r in self.rules], self.selected_id()
+        i = ids.index(rid) if rid in ids else -1
         j = i + step
         if i < 0 or not 0 <= j < len(self.rules):
             return
         rules = list(self.rules)
         rules[i], rules[j] = rules[j], rules[i]
-        self._select_after = rules[j]["id"]
         self._send(rules)

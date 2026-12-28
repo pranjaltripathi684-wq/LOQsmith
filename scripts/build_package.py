@@ -108,7 +108,8 @@ QT_FILES = frozenset("PySide6/" + f for f in (
     "vcruntime140_1.dll",
     "plugins/platforms/qwindows.dll",            # drawing on Windows
     "plugins/styles/qmodernwindowsstyle.dll",    # Windows 11 look
-    "plugins/imageformats/qjpeg.dll",            # game covers from Steam
+    "plugins/imageformats/qico.dll",             # logos that Riot and GOG keep
+    "plugins/imageformats/qjpeg.dll",            # pictures of Steam's games without a logo
 ))
 SHIBOKEN_FILES = frozenset("shiboken6/" + f for f in (
     "__init__.py", "_config.py", "_git_shiboken_module_version.py", "Shiboken.pyd",

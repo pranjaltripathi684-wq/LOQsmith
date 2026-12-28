@@ -6,7 +6,7 @@ offer for LOQ Gen 9.
 
 ![The Dashboard: a see-through drawing of the laptop with gauges for CPU and GPU temperature, GPU power and battery, buttons for the four power modes, and charts of the last five minutes](docs/pictures/dashboard.png)
 
-**Status:** Windows prototype (v0.13.2). Developed and tested on a LOQ 15ARP9
+**Status:** Windows prototype (v0.14.0). Developed and tested on a LOQ 15ARP9
 (83JC, BIOS PQCN31WW, Ryzen 5 7235HS, RTX 3050 A Laptop GPU).
 
 ## Why another tool?
@@ -26,18 +26,18 @@ No ads, no account, no telemetry.
 
 ## What it can do (LOQ 15ARP9)
 
-| Fan curves, never slower than Lenovo's | Tray panel, and the overlay over a game |
+| Fan curves, never slower than Lenovo's | Tray panel, and the overlay in its three sizes |
 |---|---|
-| ![The Fans page: a curve with ten points above Lenovo's own, and the choices Lenovo, Cool and Max](docs/pictures/fans.png) | ![The tray panel with power modes, fans, battery and refresh rate, next to the overlay with frame rate, temperatures and load](docs/pictures/tray-panel-and-overlay.png) |
+| ![The Fans page: a curve with ten points above Lenovo's own, and the choices Lenovo, Cool and Max](docs/pictures/fans.png) | ![The tray panel with power modes, fans, battery and refresh rate, next to the overlay in its three sizes: the frame rate alone, one line with temperatures and GPU power, and a box with a graph of the frame times](docs/pictures/tray-panel-and-overlay.png) |
 
-*The pictures show version 0.13.2 with example values.*
+*The pictures show version 0.14.0 with example values.*
 
 | Feature | Status |
 |---|---|
 | Power modes (Quiet / Balanced / Performance / Custom) with Fn+Q sync | Working, verified on hardware |
-| CPU power and temperature limits (Custom mode) | Reading them works on hardware. Setting them: tested in simulation, first run on hardware pending. They are checked against the firmware's own limits, written and read back in the same way as the GPU limits, which work on hardware |
+| CPU power and temperature limits (Custom mode) | Reading them works on hardware. Setting them does not yet: the one time it was tried, on battery, the firmware kept its own three power limits. LOQsmith read them back and logged each as not accepted. A try with the charger plugged in is pending |
 | GPU power (Custom mode) | Dynamic Boost works: driver limit 60 -> 65 W verified. TGP is stored but ignored by the driver on RTX 3050 A (see [docs](docs/LOQ-15ARP9-83JC-PQCN31WW.md)) |
-| Presets (`cool`, `max-gpu`) | `max-gpu` works on hardware. `cool` also sets CPU limits: tested in simulation, first run on hardware pending |
+| Presets (`cool`, `max-gpu`) | `max-gpu` works on hardware. Of `cool`, the GPU part does; its CPU limits were not accepted on battery (see above) |
 | Thermal watchdog for Custom mode | Working (simulated tests), also while LOQsmith's own files are damaged or locked, while NVIDIA's tool hangs, and after Windows restarted its WMI service |
 | Live sensors (CPU/GPU temperature, GPU power, clock and load) | Working |
 | Change journal + restore | Working, verified on hardware |
@@ -46,17 +46,17 @@ No ads, no account, no telemetry.
 | Keyboard backlight (off / low / high), Fn lock, Win-key lock, touchpad lock | Keyboard light and Fn lock working on hardware. The light is set through Lenovo's lighting interface (as Lenovo's own software does) and checked through the Energy driver, so Fn+Space continues from the new level: verified on hardware. Win-key and touchpad lock pending |
 | Built-in screen refresh rate (60 / 75 / 100 / 120 / 144 Hz) | Working on hardware, with a Lenovo-style popup for each change |
 | Tray app (tray icon + quick panel) | Working on hardware: mode switching, fan presets, live sensors, restore |
-| Full window (Dashboard, Games, Tuning, Fans, Device, Automation, History) | Working on hardware: keyboard light and Fn lock changed from its Device tab. Applying limits from the Tuning tab and hand-drawn fan curves from the Fans tab: tested in simulation, first run on hardware pending |
+| Full window (Dashboard, Games, Tuning, Fans, Device, Automation, History) | Working on hardware: keyboard light and Fn lock changed from its Device tab. So were GPU Dynamic Boost from its Tuning tab and a hand-drawn fan curve from its Fans tab, each read back |
 | The look since 0.13: your laptop as a see-through drawing with live gauges, and every screen in the colour of the power mode | Working on hardware: power modes and fan presets switched from it, every change read back, and the overlay on during a game. The popups in the new look: tested with made-up values, first run on hardware pending |
 | Read-only on laptops and BIOS versions LOQsmith has not been tested on | Built and tested (simulated laptops); this laptop is recognised as tested |
 | Privileged service: app runs without admin, writes attributed to the calling program | Working on hardware: runs as SYSTEM, reads the firmware, the app connects without admin, and History names the program behind each change |
 | Lenovo Vantage: one-click pause and exact resume of its background services; power-mode changes made outside LOQsmith are logged | Working on hardware: both services paused (disabled and stopped, read back), after which mode and fan changes go through |
-| Automatic profiles: rules for "on battery", "plugged in" and "while this game runs" that change power mode, fans, battery mode, keyboard light and refresh rate, and put things back afterwards | Working on hardware: unplugging applied the battery rule about 4 s later and plugging in put every setting back, each change in History with the rule's name. Game rules too: when VALORANT started, its profile switched to Performance and to normal charging, and after the game the charging mode was put back. The power mode was not, because it had been changed by hand during the game, and LOQsmith leaves such changes alone |
-| Game library: games from Steam, Epic Games, GOG and Ubisoft Connect plus your own, with Play and one-click game profiles | A game added by hand, with a profile of its own, works on hardware. Finding the launchers' games, and Play: tested with simulated launchers, first run on hardware pending |
-| Performance overlay: CPU/GPU temperature, GPU power, clock and load, power mode; click-through, optional auto-show while a game runs | Working on hardware, auto-show too: it came when a game started and went when the game ended |
-| FPS counter in the overlay: frame rate, 1% low and a frame-time graph, measured by Intel's PresentMon without touching the game | Working on hardware, also during a real game (VALORANT): live frame rates for an hour and a half. In 0.13.1 they were missing for a few seconds now and then, when the game kept the whole processor busy. That is repaired in 0.13.2, first run pending. Not checked yet: whether they match a game's own counter, and Vulkan and OpenGL games |
+| Automatic profiles: rules for "on battery", "plugged in" and "while this game runs" that change power mode, fans, battery mode, keyboard light and refresh rate, and put things back afterwards | Working on hardware: unplugging applied the battery rule about 4 s later and plugging in put every setting back, each change in History with the rule's name. Game rules too: when VALORANT started, its profile switched to Performance and to normal charging, and after the game it put both back; the same with Counter-Strike 2. A setting changed by hand during a game was left as it was |
+| Game library: finds the launchers on your PC (Riot Client, Steam, Epic Games, GOG Galaxy, Ubisoft Connect, Xbox) and their games by itself and shows each as its logo, with Play and one-click game profiles. You can add any other game | A game found in Steam, one added by hand and a profile for each work on hardware. New in 0.14: Riot and Xbox games, the launchers and the logos. On this laptop it found VALORANT by itself, and the game's profile switched on and off with it. Xbox games: tested with a simulated PC only. First use of Play and of the launchers' buttons pending |
+| Performance overlay: one short line with frame rate, temperatures and GPU power, in the corner you choose; or only the frame rate, or a larger box with more. Click-through, optional auto-show while a game runs | The box works on hardware, auto-show too: it came when a game started and went when the game ended. The two small sizes and the choice of the corner are new in 0.14: tested with made-up values, first run in a game pending |
+| FPS counter in the overlay: frame rate, 1% low and a frame-time graph, measured by Intel's PresentMon without touching the game | Working on hardware, also during a real game (VALORANT): live frame rates for an hour and a half. In 0.13.1 the measuring stopped for a few seconds now and then, when the game kept the whole processor busy; with 0.13.2 it ran through 15 minutes of Counter-Strike 2 without a break. Not checked yet: whether they match a game's own counter, and Vulkan and OpenGL games |
 | Service runs its own protected copy of Python and checks its own folder permissions at startup | Working on hardware: runs from its own folder in `C:\Program Files\LOQsmith`, and its own check reports only administrators can change it |
-| Setup program: installs, updates and removes LOQsmith without Python, and goes back to the old version if the new one does not start | Working on hardware: it took over from the script's installation in 37 seconds, and updated 0.11.0 to 0.13.1 in 36 seconds. Each time the new service passed its checks; the update deleted the old version and left history, rules, game library and original settings exactly as they were. The app runs without admin rights, and after a restart both were running again within a minute. Going back and removing: tested on a simulated PC with every step failing once, and done for real on a Windows machine at GitHub; first time on a LOQ pending |
+| Setup program: installs, updates and removes LOQsmith without Python, and goes back to the old version if the new one does not start | Working on hardware: it took over from the script's installation in 37 seconds, updated 0.11.0 to 0.13.1 in 36 seconds, that to 0.13.2 in 41 and that to 0.14.0 in 41. Each time the new service passed its checks; the updates deleted the old version and left history, rules, game library and original settings exactly as they were. The app runs without admin rights, and after a restart both were running again within a minute. Going back and removing: tested on a simulated PC with every step failing once, and done for real on a Windows machine at GitHub; first time on a LOQ pending |
 | Automatic builds: GitHub tests every change, builds the setup program, installs, updates and removes it on a machine used only once, and prepares a draft release | Running on GitHub since 23 Dec 2026: every test passed there, the setup program was built, installed, updated, taken back to the version before and removed, and the draft release was prepared |
 
 The full firmware capability map for this model is in [docs/](docs/LOQ-15ARP9-83JC-PQCN31WW.md).
@@ -108,12 +108,12 @@ once.
 
 It brings everything it needs, so the PC needs no Python. Get it from the
 [releases](https://github.com/pranjaltripathi684-wq/LOQsmith/releases) or
-[build it yourself](#building-the-setup-program), then start `LOQsmith-Setup-0.13.2.exe`.
+[build it yourself](#building-the-setup-program), then start `LOQsmith-Setup-0.14.0.exe`.
 Windows warns that the publisher is unknown, because LOQsmith is not signed yet. If you did not
 build the file yourself, compare its SHA-256 with the published one first:
 
 ```powershell
-Get-FileHash .\LOQsmith-Setup-0.13.2.exe
+Get-FileHash .\LOQsmith-Setup-0.14.0.exe
 ```
 
 - **Updating**: start the newer setup program. Each version gets a folder of its own, so the
@@ -167,9 +167,10 @@ pip install -r requirements.txt     # adds PySide6
   gauges (CPU and GPU temperature, GPU power, battery charge), the power modes, fan curves
   (Lenovo / Cool / Max) and **Restore all**.
 - Panel, window, popups and overlay take on the colour of the power mode. LOQsmith draws all
-  of it itself, without picture files or downloads. To save battery, nothing keeps moving:
-  there is one short wave of light when the mode changes, and popups fade out. If Windows'
-  animation effects are switched off, neither happens.
+  of it itself, without picture files or downloads; only the logos of games and launchers are
+  pictures, from files on your PC. To save battery, nothing keeps moving: there is one short
+  wave of light when the mode changes, and popups fade out. If Windows' animation effects are
+  switched off, neither happens.
 - **Right-click** for a menu: switch mode, restore, quit.
 - Lenovo Vantage keeps two background services running even with its window closed,
   and they can switch your settings back. While they run, changes are refused and the
@@ -207,33 +208,48 @@ pip install -r requirements.txt     # adds PySide6
 
 ## Games and the performance overlay
 
-The window's **Games** tab is the game library:
+The window's **Games** tab finds your launchers and games by itself:
 
-- It finds installed games in **Steam** (every library folder, with the cover art Steam
-  already keeps on your disk), **Epic Games**, **GOG** and **Ubisoft Connect**, and you can
-  add any other game with **Add game…**. Nothing is downloaded and no account is needed:
-  it only reads the launchers' own files, as you.
-- **Play** starts the game through its launcher, like a desktop shortcut.
+- **Launchers**: Riot Client, Steam, Epic Games, GOG Galaxy, Ubisoft Connect and Xbox. The ones
+  on your PC stand in a row at the top, and a click opens one.
+- **Games** from all six, each shown as its logo and nothing else. Click a logo, and its name
+  and buttons appear next to the logos. LOQsmith looks when it starts, when you open the tab and
+  every five minutes, so a game you install turns up by itself. **Rescan** searches the folder of
+  every game again.
+- **Add game…** is for all others, such as games from EA, Battle.net or Rockstar.
+- Nothing is downloaded and no account is needed. LOQsmith only reads the launchers' own files
+  and Windows' lists of installed programs, as you. The logos are on your disk too: a picture
+  that the launcher keeps there, or the icon of the game's program.
+- **Play** starts the game as its desktop shortcut would, through its launcher.
 - **Make a profile** opens the rule editor with the game's program name and sensible
   settings filled in (Performance, highest refresh rate). The profile switches those on
   while the game runs and puts everything back when it closes (see Automatic profiles).
-- **Hide** removes a game from the list (Show hidden brings it back); Rescan looks again.
+- **Hide** leaves a game out (**Show hidden** brings it back). A game you added yourself has
+  **Remove** instead.
 
-The **performance overlay** is a small box in the top-left corner with the frame rate,
-CPU and GPU temperatures, GPU power, clock and load, and the power mode, updated every second. It
-never takes focus and every click goes through it to the game. Switch it on from the tray
-menu (Performance overlay), or tick "Show the performance overlay while I play" in the Games
-tab. It shows over games in borderless or windowed mode, which
-is how most games run on Windows 11; nothing that does not hook into a game can draw over
-exclusive fullscreen.
+The **performance overlay** is one short line at the top right of the screen with the frame rate,
+1% low, CPU and GPU temperature, and GPU power, updated every second. On this laptop's screen it covers
+about 0.5% of the picture. It never takes focus, and every click goes through it to the game. Switch
+it on from the tray menu (Performance overlay), or tick "Show the performance overlay while I play"
+in the Games tab. The tick counts at once, also in the middle of a game. Next to it you choose how
+the overlay looks:
+
+- **FPS only**: just the frame rate, about 0.1% of the picture.
+- **One line**: as described above.
+- **Full**: a box, about 3.4% of the picture, with the frame-time graph, the GPU's clock and load, and
+  the power mode as well.
+- **The corner** of the screen, in case your game shows something important at the top right.
+
+It shows over games in borderless or windowed mode, which is how most games run on Windows 11;
+nothing that does not hook into a game can draw over exclusive fullscreen.
 
 The **FPS counter** shows, for the program in front:
 
 - **FPS**: the average over the last second of frames.
-- **1% low**: the frame rate of the slowest 1% of frames over about 20 seconds. Far below
-  the FPS means stutter.
-- **A graph of frame times** for about the last 10 seconds. Higher is slower, and the dashed
-  line is 60 FPS, so a stutter shows up as a spike.
+- **1% low** ("1%" in the line): the frame rate of the slowest 1% of frames over about 20
+  seconds. Far below the FPS means stutter.
+- **A graph of frame times** for about the last 10 seconds, in the full size. Higher is slower,
+  and the dashed line is 60 FPS, so a stutter shows up as a spike.
 
 It works by listening to Windows' own record of every frame, through Intel's
 [PresentMon](https://github.com/GameTechDev/PresentMon), and never touches the game. Windows

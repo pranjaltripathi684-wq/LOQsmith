@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pranjal Tripathi
 """Automatic profiles: the rules engine, rule checks, files and the system facts."""
+import contextlib
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -443,6 +445,150 @@ class TestAutomationTab(td.HardwareBase):
 
     def check_now(self):
         QMetaObject.invokeMethod(self.backend, "automation_tick", Qt.QueuedConnection)
+
+    def until_idle(self):
+        """Until the worker thread has done everything it was asked to."""
+        self.app.processEvents()
+        QMetaObject.invokeMethod(self.backend, "send_automation", Qt.BlockingQueuedConnection)
+        self.app.processEvents()
+
+    def page_with(self, *names):
+        """The page with one rule for each name, as if they had been saved long ago."""
+        self.until_idle()
+        self.backend.engine.set_rules([rule(n, "battery", {"power_mode": "quiet"}) for n in names])
+        self.check_now()
+        self.tray.open_full_window()
+        self.until_idle()
+        page = self.tray.window.automation_page
+        self.assertEqual(self.on_page(page), list(names))
+        return page
+
+    @contextlib.contextmanager
+    def busy_worker(self):
+        """It has read the first change, but its answer has to wait for the end of the block."""
+        go_on, facts = threading.Event(), self.backend.facts
+        with mock.patch.object(self.backend, "facts",
+                               side_effect=lambda: (go_on.wait(20), facts())[1]):
+            yield go_on
+            go_on.set()
+            self.until_idle()
+
+    @staticmethod
+    def names(rules):
+        return [r["name"] + ("" if r["enabled"] else " off") for r in rules]
+
+    @staticmethod
+    def on_page(page):
+        rows = [[page.table.item(i, c) for c in (0, 1)] for i in range(page.table.rowCount())]
+        return [name.text().removeprefix("● ") + ("" if on.checkState() == Qt.Checked else " off")
+                for on, name in rows]
+
+    def test_a_second_change_builds_on_the_first(self):
+        """The worker needs a second or so for its answer, and longer when it is busy. Up to
+        0.13.2 every change began with the rules of its last answer, so the second one undid
+        the first: a deleted rule came back, a new one was gone."""
+        def picked(row, key):
+            return lambda: (page.table.selectRow(row), page.buttons[key].click())
+
+        def pressed(key):
+            return lambda: page.buttons[key].click()
+
+        def off(row):
+            return lambda: page.table.item(row, 0).setCheckState(Qt.Unchecked)
+        for what, first, second, wanted in (
+                ("delete two", picked(0, "delete"), picked(1, "delete"), ["C"]),
+                ("move one twice", picked(0, "down"), pressed("down"), ["B", "C", "A"]),
+                ("move one and switch it off", picked(0, "down"), off(0), ["B", "A off", "C"]),
+                ("move one and edit it", picked(0, "down"), pressed("edit"), ["B", "A2", "C"]),
+                ("add one, switch another off", pressed("add"), off(1), ["A", "B off", "C", "New"]),
+                ("edit one and switch it off", picked(0, "edit"), off(0), ["A2 off", "B", "C"]),
+                ("switch one off and edit it", off(0), picked(0, "edit"), ["A2 off", "B", "C"]),
+                ("switch two off", off(0), off(1), ["A off", "B off", "C"]),
+                ("double-click on Delete", picked(0, "delete"), pressed("delete"), ["B", "C"])):
+            with self.subTest(what):
+                page = self.page_with("A", "B", "C")
+                page._open = lambda old: ({**old, "name": old["name"] + "2"} if old else
+                                          rule("New", "battery", {"power_mode": "quiet"}))
+                with self.busy_worker():
+                    first()
+                    second()
+                saved, _ = au.load_rules(self.backend.store.rules_path)
+                self.assertEqual((self.names(self.backend.engine.rules), self.names(saved),
+                                  self.on_page(page)), (wanted, wanted, wanted))
+
+    def test_the_editor_changes_the_rule_it_was_opened_for(self):
+        """The answer to the change before can arrive while it is open."""
+        page = self.page_with("A", "B", "C")
+        with self.busy_worker() as go_on:
+            def edited(old):
+                go_on.set()
+                self.until_idle()
+                self.assertEqual(self.on_page(page), ["B", "A", "C"])
+                return {**old, "name": "A2"}
+            page._open = edited
+            page.table.selectRow(0)
+            page.buttons["down"].click()
+            page.buttons["edit"].click()
+        self.assertEqual(self.names(self.backend.engine.rules), ["B", "A2", "C"])
+
+    def test_a_late_answer_leaves_the_selection_alone(self):
+        page = self.page_with("A", "B", "C")
+
+        def selected():
+            return page.table.item(page.selected_row(), 1).text()
+        with self.busy_worker():
+            page.table.selectRow(0)
+            page.buttons["down"].click()
+        self.assertEqual((self.on_page(page), selected()), (["B", "A", "C"], "A"))
+        with self.busy_worker():
+            page.buttons["up"].click()
+            page.table.selectRow(2)                        # picked while A still moves
+        self.assertEqual((self.on_page(page), selected()), (["A", "B", "C"], "C"))
+
+    def test_news_from_before_a_click_does_not_undo_it(self):
+        """Unplugged, and a click on the page in the same moment: the worker is starting a
+        profile, and what it reports then still has the rules from before the click."""
+        page = self.page_with("A", "B", "C")
+        asked, turns, reports = threading.Semaphore(0), threading.Semaphore(0), []
+
+        def facts():
+            asked.release()
+            turns.acquire(timeout=20)
+            return dict(self.facts)
+        self.backend.automation_state.connect(lambda d: reports.append(self.names(d["rules"])))
+        with mock.patch.object(self.backend, "facts", side_effect=facts):
+            try:
+                self.facts["on_ac"] = False
+                self.check_now()
+                self.check_now()
+                turns.release()                            # the first check only takes note
+                self.assertTrue(asked.acquire(timeout=20) and asked.acquire(timeout=20))
+                page.table.item(1, 0).setCheckState(Qt.Unchecked)
+                turns.release()                            # the second one starts the profiles
+                self.assertTrue(asked.acquire(timeout=20))     # and now it has read the click
+                self.app.processEvents()
+                self.assertEqual(reports, [["A", "B", "C"]])
+                with self.subTest("the switch does not jump back"):
+                    self.assertEqual(self.on_page(page), ["A", "B off", "C"])
+                page.table.selectRow(2)
+                page.buttons["delete"].click()
+            finally:
+                turns.release(10)
+            self.until_idle()
+        with self.subTest("the next change keeps the click"):
+            self.assertEqual(self.names(self.backend.engine.rules), ["A", "B off"])
+        self.assertEqual(self.on_page(page), self.names(self.backend.engine.rules))
+
+    def test_a_refused_change_is_taken_back(self):
+        page = self.page_with("A", "B")
+        page._open = lambda old: {**rule("New", "battery", {"power_mode": "quiet"}), "do": {}}
+        page.buttons["add"].click()
+        self.until_idle()
+        page.table.selectRow(0)
+        page.buttons["down"].click()
+        self.until_idle()
+        self.assertEqual(self.names(self.backend.engine.rules), ["B", "A"])
+        self.assertEqual(self.on_page(page), ["B", "A"])
 
     def test_example_rule_switched_on_from_the_tab_runs_on_battery(self):
         self.tray.open_full_window()

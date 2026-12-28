@@ -2,20 +2,22 @@
 # Copyright (C) 2026 Pranjal Tripathi
 """Games tab, one-click game profiles, launch popup and the performance overlay."""
 import os
+import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import test_devices as td  # noqa: E402  (Windows stubs, fake firmware)
-import test_library as tl  # noqa: E402  (fake Steam/Epic/GOG/Ubisoft PC)
+import test_library as tl  # noqa: E402  (a fake PC with six launchers)
 from loqsmith import automation as au  # noqa: E402
 from loqsmith import display, library  # noqa: E402
 
 try:
-    from PySide6.QtCore import QMetaObject, Qt
+    from PySide6.QtCore import QMetaObject, QObject, Qt, Slot
     from PySide6.QtWidgets import QApplication
-    from loqsmith.gui.app import OVERLAY_MS, TrayApp
+    from loqsmith.gui.app import GAMES_MS, OVERLAY_MS, TrayApp
     from loqsmith.gui.backend import Backend
     from loqsmith.gui import theme
     from loqsmith.gui.overlay import rows_for, temp_color
@@ -55,8 +57,28 @@ class TestGames(td.HardwareBase):
         win = self.tray.window
         win.tabs.setCurrentWidget(win.games_page)      # first open scans
         page = win.games_page
-        self.assertTrue(td.wait_for(self.app, lambda: page.grid.count() == 5))
+        self.until_idle()
+        self.assertEqual(page.grid.count(), 7)
         return win, page
+
+    def until_idle(self):
+        """Until the worker thread has done everything it was asked to."""
+        self.app.processEvents()
+        QMetaObject.invokeMethod(self.backend, "send_automation", Qt.BlockingQueuedConnection)
+        self.app.processEvents()
+
+    def look(self):
+        """What the timer does every few minutes."""
+        self.tray.games_timer.timeout.emit()
+        self.until_idle()
+
+    def steam_installs(self, name="New Game"):
+        steam = self.pc.steam / "steamapps"
+        tl.make_file(steam / "common" / name / "new.exe")
+        (steam / "appmanifest_7.acf").write_text(tl.acf(7, name, name))
+
+    def steam_removes(self):
+        (self.pc.steam / "steamapps" / "appmanifest_7.acf").unlink()
 
     def select(self, page, name):
         for i in range(page.grid.count()):
@@ -67,6 +89,49 @@ class TestGames(td.HardwareBase):
 
     def check_now(self):
         QMetaObject.invokeMethod(self.backend, "automation_tick", Qt.QueuedConnection)
+
+    def test_the_app_looks_by_itself_when_it_starts(self):
+        self.assertTrue(td.wait_for(
+            self.app, lambda: "VALORANT" in [g["name"] for g in self.games.games]))
+        self.assertIsNone(self.tray.window)
+        self.assertEqual((self.tray.games_timer.isActive(), self.tray.games_timer.interval()),
+                         (True, GAMES_MS))
+        self.tray.stop()
+        self.assertFalse(self.tray.games_timer.isActive())
+
+    def test_a_new_game_shows_up_by_itself(self):
+        win, page = self.open_games()
+        self.steam_installs()
+        self.look()
+        self.assertEqual(page.grid.count(), 8)
+        self.steam_removes()
+        win.tabs.setCurrentWidget(win.dashboard)
+        self.app.processEvents()
+        win.tabs.setCurrentWidget(page)                # opening the page looks, too
+        self.assertTrue(td.wait_for(self.app, lambda: page.grid.count() == 7))
+
+    def test_it_does_not_look_while_a_game_runs(self):
+        _, page = self.open_games()
+        self.facts["running"] = {"dota2.exe"}
+        self.check_now()
+        self.steam_installs()
+        self.look()
+        self.assertEqual(page.grid.count(), 7)
+        self.facts["running"] = set()
+        self.check_now()
+        self.look()
+        self.assertEqual(page.grid.count(), 8)
+
+    def test_only_a_look_the_user_asked_for_says_that_it_failed(self):
+        _, page = self.open_games()
+        said = []
+        self.backend.result.connect(lambda *words: said.append(words))
+        with patch.object(self.games, "scan", side_effect=OSError("disk full")):
+            self.look()
+            self.assertEqual(said, [])
+            page.rescan_btn.click()
+            self.assertTrue(td.wait_for(self.app, lambda: said))
+        self.assertEqual(said, [("error", "Could not look for games: disk full")])
 
     def test_library_search_and_details(self):
         _, page = self.open_games()
@@ -84,7 +149,7 @@ class TestGames(td.HardwareBase):
     def test_play_starts_through_the_launcher_and_pops_up(self):
         win, page = self.open_games()
         started = []
-        page._starter = lambda target, cwd: started.append(target)
+        page._starter = lambda start: started.append(start.target)
         self.select(page, "ELDEN RING")
         page.buttons["play"].click()
         self.assertEqual(started, ["steam://rungameid/1245620"])
@@ -100,6 +165,12 @@ class TestGames(td.HardwareBase):
         self.assertTrue(td.wait_for(self.app, lambda: "Profile: ELDEN RING (on)"
                                     in page.profile.text()))
         self.assertEqual(page.buttons["profile"].text(), "Edit profile")
+        opened = []
+        auto._open = lambda rule: (opened.append(rule["name"]), {**rule, "name": "Souls"})[1]
+        page.buttons["profile"].click()                       # the same rule, not one more
+        self.until_idle()
+        self.assertEqual(opened, ["ELDEN RING"])
+        self.assertEqual([r["name"] for r in self.backend.engine.rules][1:], ["Souls"])
         self.facts["running"] = {"eldenring.exe"}
         self.check_now()
         self.check_now()
@@ -113,11 +184,20 @@ class TestGames(td.HardwareBase):
         win, page = self.open_games()
         self.select(page, "Dota 2")
         page.buttons["hide"].click()
-        self.assertTrue(td.wait_for(self.app, lambda: page.grid.count() == 4))
+        self.assertTrue(td.wait_for(self.app, lambda: page.grid.count() == 6))
         self.assertTrue(page.unhide_btn.isVisibleTo(page))
         exe = tl.make_file(Path(self.tmp.name) / "Emu" / "Dolphin.exe")
         page.request_add.emit(str(exe), "Dolphin")
-        self.assertTrue(td.wait_for(self.app, lambda: page.grid.count() == 5))
+        self.assertTrue(td.wait_for(self.app, lambda: page.grid.count() == 7))
+
+    def test_adding_a_game_that_was_found_by_itself(self):
+        _, page = self.open_games()
+        said = []
+        self.backend.result.connect(lambda *words: said.append(words))
+        page.request_add.emit(str(self.pc.valorant / "VALORANT.exe"), "VALORANT")
+        self.assertTrue(td.wait_for(self.app, lambda: said))
+        self.assertEqual(said, [("ok", "VALORANT is already in the library")])
+        self.assertEqual(page.grid.count(), 7)
 
     def test_overlay_toggle_and_auto_show_while_a_game_runs(self):
         self.tray.set_overlay(True)
@@ -135,6 +215,86 @@ class TestGames(td.HardwareBase):
         self.facts["running"] = set()
         self.check_now()
         self.assertTrue(td.wait_for(self.app, lambda: not self.tray.overlay.isVisible()))
+
+    def game_runs(self):
+        self.facts["running"] = {"dota2.exe"}
+        self.check_now()
+        self.until_idle()
+
+    def test_the_overlay_s_switch_counts_while_a_game_runs(self):
+        """0.14.0, as first built: nothing happened before the next game."""
+        _, page = self.open_games()
+        box = self.tray.overlay
+        self.game_runs()
+        self.assertFalse(box.isVisible())
+        page.overlay_auto.click()
+        self.until_idle()
+        self.assertTrue(box.isVisible())
+        page.overlay_auto.click()
+        self.until_idle()
+        self.assertFalse(box.isVisible())
+
+    def test_an_overlay_shown_or_put_away_by_hand_stays_so(self):
+        _, page = self.open_games()
+        box = self.tray.overlay
+        page.overlay_auto.click()
+        self.game_runs()
+        self.assertTrue(box.isVisible())
+        self.tray.set_overlay(False)                       # as the tray menu does it
+        self.tray._send_library.emit()                     # as a window does that opens
+        self.until_idle()
+        self.assertFalse(box.isVisible())
+        self.tray.set_overlay(True)
+        page.overlay_auto.click()
+        self.until_idle()
+        self.assertTrue(box.isVisible())
+
+    def test_the_last_click_on_the_overlay_s_settings_counts(self):
+        """The worker can be busy for seconds, for example after the window has opened. What it
+        sends before it has read the click still has the old setting: up to then the switch
+        jumped back, and who clicked it again had switched it off."""
+        _, page = self.open_games()
+        box, free, shown = self.tray.overlay, threading.Event(), []
+
+        class Witness(QObject):                            # lives in the window's thread
+            @Slot(dict)
+            def look(self, _data):
+                size = [key for key, b in page.overlay_size.buttons.items() if b.isChecked()]
+                shown.append((page.overlay_auto.isChecked(), *size,
+                              page.overlay_corner.currentData()))
+        witness = Witness()
+        self.backend.library_state.connect(witness.look)   # after the page, which came first
+        with patch.object(self.games, "scan", side_effect=lambda **_how: free.wait(20)):
+            self.tray.look_for_games()                     # now the worker is busy
+            page.overlay_auto.click()
+            page.overlay_size.buttons["fps"].click()
+            page.overlay_corner.setCurrentIndex(page.overlay_corner.findData("bottom-left"))
+            page.overlay_corner.activated.emit(page.overlay_corner.currentIndex())
+            at_once = (self.tray.overlay_auto, box.shape, box.corner)
+            free.set()
+            self.until_idle()
+        chosen = (True, "fps", "bottom-left")
+        with self.subTest("the overlay does not wait for the worker"):
+            self.assertEqual(at_once, chosen)
+        with self.subTest("the page never jumps back"):
+            self.assertGreater(len(shown), 1)
+            self.assertEqual(set(shown), {chosen})
+        kept = library.Library(self.games.path.parent, self.pc.reg, self.pc.env)   # next start
+        self.assertEqual((kept.overlay_auto, kept.overlay_size, kept.overlay_corner), chosen)
+
+    def test_the_overlay_s_look_is_chosen_with_the_games(self):
+        _, page = self.open_games()
+        box = self.tray.overlay
+        self.tray.set_overlay(True)
+        self.assertEqual((box.shape, box.corner), ("line", "top-right"))
+        page.overlay_size.buttons["fps"].click()
+        self.assertEqual(box.shape, "fps")
+        page.overlay_corner.setCurrentIndex(page.overlay_corner.findData("bottom-left"))
+        page.overlay_corner.activated.emit(page.overlay_corner.currentIndex())
+        self.assertEqual(box.corner, "bottom-left")
+        self.until_idle()                                  # the worker saves it
+        kept = library.Library(self.games.path.parent, self.pc.reg, self.pc.env)   # next start
+        self.assertEqual((kept.overlay_size, kept.overlay_corner), ("fps", "bottom-left"))
 
 
 @unittest.skipIf(QApplication is None, "PySide6 not installed")

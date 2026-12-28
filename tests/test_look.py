@@ -24,16 +24,17 @@ import test_devices as td  # noqa: E402  (finds the package, stubs Windows, fake
 try:
     import shiboken6
     from PySide6.QtCore import QEvent, QLineF, QPointF, QRect, QRectF, Qt, Signal
-    from PySide6.QtGui import QColor, QFocusEvent, QFontMetricsF, QImage, QPainter
+    from PySide6.QtGui import (QColor, QFocusEvent, QFont, QFontMetricsF, QIcon, QImage,
+                               QPainter, QTextDocument)
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import (QApplication, QLabel, QLineEdit, QTableWidgetItem, QVBoxLayout,
                                    QWidget)
 except ImportError:  # pragma: no cover
     QApplication = None
 else:
-    from loqsmith import journal
-    from loqsmith.gui import (controls, device_view, games, history, hologram, icons, osd,
-                              overlay, panel, rules, theme, widgets, window)
+    from loqsmith import journal, library
+    from loqsmith.gui import (controls, device_view, games, history, hologram, icons, logos,
+                              osd, overlay, panel, rules, theme, widgets, window)
 
 MODES = ("quiet", "balanced", "performance", "custom", None)
 
@@ -1150,11 +1151,13 @@ class TestPages(WindowBase):
             self.assertIn("half a line", page.about.text())
 
 
-GAMES = [{"key": f"g{i}", "name": name, "source": source, "exes": [f"g{i}.exe"], "cover": None,
+GAMES = [{"key": f"g{i}", "name": name, "source": source, "exes": [f"g{i}.exe"], "logo": None,
           "folder": folder, "launch": ""}
          for i, (name, source, folder) in enumerate([
              ("ELDEN RING", "steam", r"D:\Games\ELDEN RING"), ("Alan Wake 2", "epic", ""),
              ("Assassin's Creed Mirage", "ubisoft", r"D:\AC")])]
+LAUNCHERS = [{"key": "riot", "name": "Riot Client", "logo": None},
+             {"key": "xbox", "name": "Xbox", "logo": None}]
 RULES = [{"id": "aaaaaaaa", "name": "Gaming", "enabled": True, "when": "app", "apps": ["g0.exe"],
           "do": {"power_mode": "performance"}},
          {"id": "bbbbbbbb", "name": "On battery", "enabled": False, "when": "battery", "apps": [],
@@ -1248,62 +1251,85 @@ class TestFocus(WindowBase):
 
 
 class TestGamesPage(WindowBase):
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def show_games(self, page, found, **data):
+        page.update_library({"games": found, "hidden": 1, "launchers": LAUNCHERS, "problems": [],
+                             "overlay_auto": True, "overlay_size": "line",
+                             "overlay_corner": "top-right", **data})
+
     def page(self, found=GAMES, **data):
         win = self.window()
         win.update_automation({"rules": RULES, "active": [], "log": []})
-        win.games_page.update_library({"games": found, "hidden": 1, "overlay_auto": True,
-                                       "scanned": "2026-12-24T18:30:00", **data})
+        self.show_games(win.games_page, found, **data)
         win.tabs.setCurrentWidget(win.games_page)
+        self.app.processEvents()
         return win.games_page
 
-    def cover(self, ratio=1.0, **changes):
-        picture = games.cover_pixmap({**GAMES[0], **changes}, ratio=ratio)
-        return picture, bytes(picture.toImage().constBits())
+    def logo(self, name="logo.png", color="#12ab34") -> str:
+        """A square of this colour on a see-through picture."""
+        picture = canvas(100, 100)
+        p = QPainter(picture)
+        p.fillRect(20, 20, 60, 60, QColor(color))
+        p.end()
+        self.assertTrue(picture.save(str(self.folder / name)))
+        return str(self.folder / name)
 
-    def test_every_game_has_a_cover_that_is_sharp_on_this_screen(self):
-        for ratio in (1.0, 1.25, 2.0):
-            picture, _bytes = self.cover(ratio)
-            self.assertEqual(picture.devicePixelRatio(), ratio)
-            self.assertEqual(picture.width(), round(games.COVER.width() * ratio))
-            self.assertEqual(picture.height(), round(games.COVER.height() * ratio))
-        seen = {self.cover(**change)[1] for change in (
-            {}, {"name": "Hades"}, {"source": "gog"}, {"source": "new"})}
-        self.assertEqual(len(seen), 4)
+    def test_a_game_is_shown_as_its_logo_and_nothing_else(self):
+        game = {**GAMES[0], "logo": self.logo()}
+        page = self.page([game])
+        before = self.look(page.grid)
+        for change in ({"name": "Hades"}, {"source": "gog"}, {"exes": []}):    # the last: no profile
+            self.show_games(page, [{**game, **change}])
+            self.assertEqual(self.look(page.grid), before, change)
+        self.show_games(page, [{**game, "logo": self.logo("other.png", "#ab1234")}])
+        self.assertNotEqual(self.look(page.grid), before)
+        item = page.grid.item(0)                                    # its name is not lost
+        self.assertEqual((item.text(), item.toolTip()), ("ELDEN RING", "ELDEN RING (Steam)"))
+
+    def test_only_a_game_without_any_picture_shows_its_initials(self):
+        looks = []
+        page = self.page([GAMES[0]])
+        for name in ("ELDEN RING", "Hades"):
+            self.show_games(page, [{**GAMES[0], "name": name}])
+            looks.append(self.look(page.grid))
+        self.assertNotEqual(*looks)
         for name, letters in (("ELDEN RING", "ER"), ("Hades", "H"), ("7 Days to Die", "7D"),
                               ("Half-Life: Alyx", "HA"), ("!? #", "?"), ("", "?")):
-            self.assertEqual(games._initials(name), letters)
+            self.assertEqual(games.initials(name), letters)
 
-    def test_a_cover_of_any_shape_fills_the_tile(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = str(Path(folder) / "wide.png")
-            picture = QImage(400, 100, QImage.Format_RGB32)
-            picture.fill(QColor("#12ab34"))
-            self.assertTrue(picture.save(path))
-            cover = self.cover(1.25, cover=path)[0].toImage()
-            for x, y in ((75, 5), (75, 112), (75, 219), (5, 112), (144, 112)):
-                self.assertEqual(cover.pixelColor(x, y).name(), "#12ab34", (x, y))
-            self.assertEqual(cover.pixelColor(0, 0).alpha(), 0)             # round corners
-            Path(path).write_bytes(b"not a picture")                       # the drawn one
-            self.assertEqual(self.cover(cover=path)[1], self.cover()[1])
+    def test_a_logo_that_takes_a_moment(self):
+        """Until the icon of a program is there its tile stays empty: no initials flash up."""
+        program = self.folder / "game.exe"
+        program.write_bytes(b"MZ")
+        with patch.object(logos, "QFileIconProvider") as windows:
+            page = self.page([])
+        windows().icon.return_value = QIcon(self.logo())
+        looks = []
+        for name in ("ELDEN RING", "Hades"):
+            page.logos.forget()
+            self.show_games(page, [{**GAMES[0], "name": name, "logo": str(program)}])
+            looks.append(self.look(page.grid))
+        self.assertEqual(*looks)
+        self.assertTrue(wait_until(lambda: self.look(page.grid) != looks[0]))
+        drawn = []
+        with patch.object(games, "draw_logo", side_effect=lambda *a: drawn.append(a[3])):
+            self.app.processEvents()
+            drawn.clear()
+            page.logos.arrived.emit()                    # what can use it is drawn again
+            self.app.processEvents()
+        self.assertEqual(sorted(drawn), ["Hades", "Riot Client", "Xbox"])
 
-    def test_a_cover_that_arrives_later_is_shown(self):
-        page = self.page()
-        drawn = page.cover_of("g0").toImage()
-        with tempfile.TemporaryDirectory() as folder:
-            path = str(Path(folder) / "cover.png")
-            picture = QImage(60, 90, QImage.Format_RGB32)
-            picture.fill(QColor("#12ab34"))
-            self.assertTrue(picture.save(path))
-            page.update_library({"games": [{**GAMES[0], "cover": path}]})
-            self.assertNotEqual(page.cover_of("g0").toImage(), drawn)
-
-    def test_the_chosen_game_and_a_profile_can_be_seen(self):
+    def test_the_chosen_game_can_be_seen(self):
         page = self.page()
         looks = [self.look(page.grid)]
-        page.grid.setCurrentRow(1)
-        looks.append(self.look(page.grid))
-        page.set_rules([])
-        looks.append(self.look(page.grid))
+        for i in range(2):
+            page.grid.setCurrentRow(i)
+            looks.append(self.look(page.grid))
         self.assertEqual(len(set(looks)), 3)
 
     def test_the_details_follow_the_chosen_game(self):
@@ -1314,12 +1340,25 @@ class TestGamesPage(WindowBase):
         self.assertEqual((page.title.text(), page.where.text(), page.folder.text()),
                          ("ELDEN RING", "Steam", r"D:\Games\ELDEN RING"))
         self.assertIn("Profile: Gaming (on)", page.profile.text())
+        page.set_rules([])
+        self.assertIn("Profile: none", page.profile.text())
         page.grid.setCurrentRow(1)
         self.assertFalse(page.buttons["folder"].isEnabled())
         self.assertEqual(page.folder.text(), "")
         self.assertEqual(page.buttons["profile"].text(), "Make a profile")
 
-    def test_the_covers_share_the_width(self):
+    def test_a_game_added_by_hand_is_removed_not_hidden(self):
+        """“Show hidden” would not bring it back."""
+        page = self.page([GAMES[0], {**GAMES[1], "source": "manual"}])
+        for row, words, tip in ((0, "Hide", "Show hidden"), (1, "Remove", "Add game")):
+            page.grid.setCurrentRow(row)
+            self.app.processEvents()
+            button = page.buttons["hide"]
+            self.assertEqual(button.text(), words)
+            self.assertIn(tip, button.toolTip())
+            self.assertGreaterEqual(button.width(), button.sizeHint().width())
+
+    def test_the_tiles_share_the_width(self):
         page = self.page([{**GAMES[0], "key": f"k{i}"} for i in range(30)])
         for size, columns in ((window.SIZE, 4), (window.SMALLEST, 3)):
             page.window().resize(size)
@@ -1328,8 +1367,98 @@ class TestGamesPage(WindowBase):
             row = [r for r in places if r.top() == places[0].top()]
             self.assertEqual(len(row), columns, size)
             self.assertFalse(page.grid.horizontalScrollBar().isVisible())
-            free = page.grid.viewport().width() - row[-1].right()
-            self.assertTrue(0 <= free <= 12, (size, free))
+            left, right = row[0].left(), page.grid.viewport().width() - row[-1].right()
+            self.assertAlmostEqual(left, right, delta=12, msg=size)
+            for place in row:                                  # its light has room
+                self.assertGreaterEqual(place.width(), games.FACE + 2 * games.LIGHT)
+
+    def test_nothing_moves_while_nothing_is_new(self):
+        """LOQsmith looks for games every five minutes. Whoever reads the list must not notice."""
+        found = [{**GAMES[0], "key": f"k{i}"} for i in range(30)]
+        page = self.page(found)
+        page.grid.setCurrentRow(3)
+        page.grid.verticalScrollBar().setValue(300)
+        item, button = page.grid.item(3), page.launchers["riot"]
+        self.show_games(page, [dict(g) for g in found], launchers=[dict(x) for x in LAUNCHERS])
+        self.app.processEvents()
+        self.assertEqual(page.grid.verticalScrollBar().value(), 300)
+        self.assertIs(page.grid.item(3), item)
+        self.assertIs(page.launchers["riot"], button)
+        self.show_games(page, found[1:])                             # one game is gone
+        self.assertEqual((page.grid.count(), page.selected()["key"]), (29, "k3"))
+
+    def test_the_launchers(self):
+        page, asked = self.page(), []
+        self.assertEqual([b.accessibleName() for b in page.launchers.values()],
+                         ["Open Riot Client", "Open Xbox"])
+        with patch.object(library, "open_launcher", side_effect=lambda key, _: asked.append(key)):
+            for key, name in (("riot", "Riot Client"), ("xbox", "Xbox")):
+                QTest.mouseClick(page.launchers[key], Qt.LeftButton)
+                self.assertEqual((asked.pop(), page.message.text()), (key, f"Opening {name}…"))
+        self.assertEqual(asked, [])
+        with patch.object(library, "open_launcher", side_effect=ValueError("Xbox is gone")):
+            page.launchers["xbox"].click()
+        self.assertIn("Xbox is gone", page.message.text())
+        self.assertTrue(page.message.isVisible())
+        self.show_games(page, GAMES, launchers=[LAUNCHERS[0]])
+        self.app.processEvents()
+        self.assertEqual(list(page.launchers), ["riot"])
+        self.assertTrue(page.launchers["riot"].isVisible())
+        self.show_games(page, GAMES, launchers=[])
+        self.assertFalse(page.launchers_title.isVisible())
+
+    def test_every_launcher_has_room(self):
+        """All six, also in the smallest window."""
+        six = [{"key": key, "name": name, "logo": None} for key, (name, _) in
+               library.LAUNCHERS.items()]
+        page = self.page(launchers=six, hidden=2)
+        page.window().resize(window.SMALLEST)
+        self.app.processEvents()
+        self.assertEqual(page.window().size(), window.SMALLEST)
+        self.assertEqual(page.width(), page.window().tabs.width())
+        shelf = page.grid.parentWidget()
+        for button in page.launchers.values():
+            self.assertEqual(button.size(), button.sizeHint(), button.accessibleName())
+        row = [page.launchers_title, *page.launchers.values(), page.count]
+        for one, after in zip(row, row[1:]):
+            self.assertLessEqual(one.geometry().right(), after.geometry().left())
+        self.assertLess(page.count.geometry().right(), shelf.width())
+
+    def test_a_launcher_is_its_logo(self):
+        looks = [self.look(self.page(launchers=[{**LAUNCHERS[0], "logo": logo}]).launchers["riot"])
+                 for logo in (None, self.logo(), self.logo("other.png", "#ab1234"))]
+        self.assertEqual(len(set(looks)), 3)
+
+    def test_the_overlay_s_size_and_corner(self):
+        page, asked = self.page(), []
+        page.request_overlay_look.connect(lambda *a: asked.append(a))
+
+        def shown():
+            return ([k for k, b in page.overlay_size.buttons.items() if b.isChecked()],
+                    page.overlay_corner.currentData())
+        self.assertEqual(shown(), (["line"], "top-right"))
+        self.assertEqual(list(page.overlay_size.buttons), ["fps", "line", "full"])
+        self.show_games(page, GAMES, overlay_size="full", overlay_corner="bottom-left")
+        self.assertEqual((shown(), asked), ((["full"], "bottom-left"), []))
+        page.overlay_size.buttons["fps"].click()
+        page.overlay_corner.setFocus()
+        QTest.keyClick(page.overlay_corner, Qt.Key_Up)
+        self.assertEqual(asked, [("fps", "bottom-left"), ("fps", "bottom-right")])
+
+    def test_rescan_says_when_it_is_done(self):
+        page = self.page([{**GAMES[0], "logo": self.logo()}])
+        before = self.look(page.grid)
+        page.rescan_btn.click()
+        self.assertEqual((page.rescan_btn.isEnabled(), page.message.text()),
+                         (False, "Looking for games…"))
+        self.logo(color="#ab1234")                              # the launcher has a new picture
+        self.show_games(page, page.games)
+        self.assertEqual((page.rescan_btn.isEnabled(), page.message.text()),
+                         (True, "1 game found."))
+        self.assertNotEqual(self.look(page.grid), before)
+        page.rescan_btn.click()
+        self.show_games(page, page.games, problems=["Steam: no right to read it"])
+        self.assertEqual(page.message.text(), "Not read: Steam: no right to read it")
 
     def test_its_buttons_keep_their_size_in_a_small_window(self):
         page = self.page()
@@ -1337,7 +1466,7 @@ class TestGamesPage(WindowBase):
         page.window().update_state({**NOW, "conflicts": VANTAGE})
         page.window().resize(window.SMALLEST)
         self.app.processEvents()
-        for key, button in page.buttons.items():
+        for key, button in {**page.buttons, **page.launchers}.items():
             self.assertEqual(button.height(), button.sizeHint().height(), key)
         self.assertFalse(page.message.isVisible())
         page.buttons["play"].click()                 # no way to start it: the reason is seen
@@ -1346,7 +1475,9 @@ class TestGamesPage(WindowBase):
     def test_an_empty_list_says_why(self):
         page = self.page()
         self.assertTrue(page.grid.isVisible() and not page.empty.isVisible())
-        self.assertEqual(page.count.text(), "3 games, 1 hidden, scanned at 18:30")
+        self.assertEqual((page.count.text(), page.unhide_btn.text()),
+                         ("3 games", "Show hidden (1)"))
+        self.assertTrue(page.unhide_btn.isVisible())
         page.search.setText("zelda")
         self.assertIn("zelda", page.empty.text())
         self.assertTrue(page.empty.isVisible() and not page.grid.isVisible())
@@ -1357,23 +1488,13 @@ class TestGamesPage(WindowBase):
         self.assertTrue(page.grid.isVisible())
         self.assertLess(page.empty.minimumSizeHint().width(), 320)
         page.update_library({"games": [], "hidden": 0})
+        for key, name in library.SOURCES.items():
+            self.assertEqual(name in page.empty.text(), key != "manual", name)
         self.assertIn("Add game", page.empty.text())
         self.assertEqual((page.count.text(), page.unhide_btn.isVisible()), ("", False))
         page.update_library({"games": GAMES[:1]})
         page.search.setText("")
         self.assertEqual((page.count.text(), page.grid.count()), ("1 game", 1))
-
-    def test_long_names_use_two_lines(self):
-        m = QFontMetricsF(theme.body(13))
-        room = m.horizontalAdvance("Assassin's Creed ")
-        self.assertEqual(games.name_lines("Hades II", m, room), ["Hades II"])
-        self.assertEqual(games.name_lines("Assassin's Creed Mirage", m, room),
-                         ["Assassin's Creed", "Mirage"])
-        for name in ("Assassin's Creed Valhalla Complete Edition With Everything", "x" * 90):
-            lines = games.name_lines(name, m, room)
-            self.assertLessEqual(len(lines), 2)
-            self.assertTrue(lines[-1].endswith("…"))
-            self.assertTrue(all(m.horizontalAdvance(line) <= room for line in lines))
 
 
 class TestAutomationPage(WindowBase):
@@ -1435,10 +1556,82 @@ class TestAutomationPage(WindowBase):
 
 
 @unittest.skipIf(QApplication is None, "PySide6 not installed")
+class TestWordsFromOutside(WindowBase):
+    """The names of games come from the launchers' files, and the reason for a change from any
+    program that talks to the service. Qt takes words like these for HTML and loads the picture,
+    from another computer if they say so, and Windows would sign in there."""
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        file = Path(folder.name) / "red.png"
+        red = canvas(40, 40)
+        red.fill(QColor("#ff0000"))
+        self.assertTrue(red.save(str(file)))
+        self.words = f'<b>x</b> <img src="{file.as_posix()}" width=40 height=40>'
+
+    def loads_it(self, words) -> bool:
+        """What a tip makes of these words: it is a label that has not been told what they are."""
+        label = QLabel(words)
+        self.addCleanup(label.deleteLater)
+        label.resize(label.sizeHint())
+        picture = label.grab().toImage()
+        return any(picture.pixelColor(x, y).name() == "#ff0000"
+                   for x in range(picture.width()) for y in range(picture.height()))
+
+    def filled(self):
+        """The window with such words in every place that takes some."""
+        win, words = self.window(), self.words
+        win.games_page.update_library({
+            "games": [{**GAMES[0], "name": words, "folder": words, "exes": [words]}], "hidden": 0,
+            "launchers": [], "problems": [words], "overlay_auto": False, "overlay_size": "line",
+            "overlay_corner": "top-right"})
+        win.games_page.grid.setCurrentRow(0)
+        win.update_automation({"rules": [{**RULES[0], "name": words, "apps": [words]}],
+                               "active": [], "log": [words]})
+        win.show_result("warn", words)
+        changes = [{"time": "nonsense", "action": "set_power_mode", "target": words, "old": words,
+                    "requested": words, "status": "applied", "reason": words}]
+        with patch.object(journal, "tail", return_value=changes):
+            for page in self.pages(win).values():
+                win.tabs.setCurrentWidget(page)
+                self.app.processEvents()
+                page.grab()                            # a cut text gets its tip while it is drawn
+        return win
+
+    def test_labels_show_them_as_they_are(self):
+        self.assertTrue(self.loads_it(self.words))     # or this would prove nothing
+        dialog = rules.RuleDialog(rule={**RULES[0], "name": self.words}, apps=[self.words])
+        self.addCleanup(dialog.deleteLater)
+        for widget in (self.filled(), panel.QuickPanel(), dialog):
+            labels = widget.findChildren(QLabel)
+            self.assertTrue(labels)
+            for label in labels:
+                self.assertEqual(label.textFormat(), Qt.PlainText, label.text())
+
+    def test_tips_show_them_as_they_are(self):
+        win = self.filled()
+        history_, automation = win.history_page.table, win.automation_page.table
+        tips = {"game": win.games_page.grid.item(0).toolTip(),
+                "folder": win.games_page.folder.toolTip(),
+                "rule": automation.item(0, 2).toolTip(),
+                **{f"history {c}": history_.item(0, c).toolTip() for c in (1, 2, 4)}}
+        for place, tip in tips.items():
+            with self.subTest(place=place):
+                self.assertFalse(self.loads_it(tip), tip)
+                shown = QTextDocument()
+                shown.setHtml(tip)
+                self.assertIn(self.words, shown.toPlainText())
+        for widget in win.findChildren(QWidget):
+            self.assertFalse(self.loads_it(widget.toolTip()), widget.toolTip())
+
+
 class TestNothingHappensByItself(WindowBase):
     """Whatever the app learns, it only shows it. To change something it needs a click or a key."""
 
-    LOOKING = {"visibility_changed", "request_scan_games"}          # these two change nothing
+    # these change nothing
+    LOOKING = {"visibility_changed", "request_scan_games", "request_look_for_games"}
 
     def states(self):
         """One after the other, so that everything shown changes several times."""
@@ -1474,8 +1667,10 @@ class TestNothingHappensByItself(WindowBase):
                     "active": ["aaaaaaaa"] if i % 3 else [], "log": [f"{i}"]}
             p.update_automation(data)
             win.update_automation(data)
-            win.games_page.update_library({"games": GAMES[:i % 4], "hidden": i % 2,
-                                           "overlay_auto": bool(i % 2), "scanned": None})
+            win.games_page.update_library({
+                "games": GAMES[:i % 4], "launchers": LAUNCHERS[:i % 3], "hidden": i % 2,
+                "overlay_auto": bool(i % 2), "overlay_size": [*library.OVERLAY_SIZES][i % 3],
+                "overlay_corner": [*library.OVERLAY_CORNERS][i % 4]})
             for busy in (True, False):
                 p.set_busy(busy)
                 win.set_busy(busy)
@@ -1563,9 +1758,65 @@ class TestAboveOtherPrograms(unittest.TestCase):
                 "mode_name": mode, "fps": {"status": "off", "reason": "not installed"}})}
         for color in colors:
             self.assertGreaterEqual(contrast(color, below), 4.5, color)
+        below = theme.mix("#ffffff", overlay.LINE_COLOR, overlay.LINE_GLASS)
+        for t in (None, 50, 80, 95):
+            for color in {c for _, _, c, _ in self.line(cpu=t, gpu=t, watts=t).pieces()[0]}:
+                self.assertGreaterEqual(contrast(color, below), 4.5, (t, color))
+
+    @staticmethod
+    def line(fps=144.0, low=98.0, cpu=78, gpu=66, watts=51.8, size="line"):
+        box = overlay.Overlay()
+        box.set_look(size, "top-right")
+        box.update_state({**NOW, "sensors": {"cpu_temp_c": cpu, "gpu_temp_c": gpu,
+                                             "nvidia": {"power.draw": watts}},
+                          "fps": {"status": "ok", "fps": fps, "low1": low, "frames": []}})
+        return box
+
+    def test_the_small_overlay_says(self):
+        def said(box):
+            return " ".join(words for words, *_ in box.pieces()[0])
+        self.assertEqual(said(self.line()), "144 FPS 1% 98 CPU 78° GPU 66° 52 W")
+        self.assertEqual(said(self.line(size="fps")), "144 FPS")
+        self.assertEqual(said(self.line(None, None, None, None, "[N/A]")),
+                         "— FPS 1% — CPU — GPU — — W")
+        for nothing in ({}, {"fps": {"status": "off", "reason": "not installed"}}):
+            box = self.line()
+            box.update_state(nothing)
+            self.assertEqual(said(box), "— FPS 1% — CPU — GPU — — W")
+
+    def test_the_small_overlay_is_dark_glass_with_words(self):
+        looks = [self.look(self.line(*values)) for values in (
+            (), (None,), (144, None), (144, 98, 50), (144, 98, 78, 95))]
+        self.assertEqual(len(set(looks)), len(looks))
+        seen = self.line().grab().toImage()
+        glass = seen.pixelColor(3, seen.height() // 2)
+        self.assertEqual((glass.name(), round(glass.alphaF(), 2)),
+                         (overlay.LINE_COLOR, overlay.LINE_GLASS))
+
+    def test_the_small_overlay_stands_still(self):
+        """It would catch the eye if a word moved whenever a number gets longer or shorter."""
+        def words(box):
+            pieces, width = box.pieces()
+            self.assertEqual(box.width(), width)
+            ends = [x + QFontMetricsF(font).horizontalAdvance(w)         # of what is in front of
+                    for w, font, _, x in (pieces[0], pieces[-1])]        # “FPS” and “W”
+            return width, [round(x, 3) for x in ends] + [
+                (w, x) for w, _, _, x in pieces if w in ("FPS", "1%", "CPU", "GPU")]
+        for size in ("line", "fps"):
+            still = words(self.line(size=size))
+            for values in ((9.0, 7.0, 41, 38, 3.2), (238.0, 151.0, 95, 87, 64.9),
+                           (None, None, None, None, None)):
+                self.assertEqual(words(self.line(*values, size=size)), still, values)
+            for _, font, _, _ in self.line(size=size).pieces()[0]:     # a 1 is as wide as an 8
+                self.assertEqual(font.featureValue(QFont.Tag("tnum")), 1)
+        at, last = 0, None                      # and even an unlikely number has its room
+        for w, font, _, x in self.line(1250.0, 1010.0, 101, 100, 120.0).pieces()[0]:
+            self.assertGreater(x, at, (last, w))
+            at, last = x + QFontMetricsF(font).horizontalAdvance(w), w
 
     def test_the_overlay_draws_every_state(self):
         box, looks = overlay.Overlay(), []
+        box.set_look("full", "top-left")
         frames = [7.0 + (i % 9) for i in range(120)]
         for st in ({}, NOW, {**NOW, "mode_name": "quiet"},
                    {**NOW, "fps": {"status": "waiting"}},
@@ -1578,21 +1829,34 @@ class TestAboveOtherPrograms(unittest.TestCase):
             looks.append(self.look(box))
         self.assertEqual(len(set(looks)), len(looks))
         self.assertEqual(box.width(), overlay.WIDTH)
+        for size in ("line", "fps"):
+            box.set_look(size, "top-left")
+            self.assertNotIn(self.look(box), looks)
+            looks.append(self.look(box))
 
     def test_the_overlay_stays_out_of_the_way(self):
-        box = overlay.Overlay()
+        box, sizes = overlay.Overlay(), {}
+        self.assertEqual((box.shape, box.corner), ("line", "top-right"))
         box.update_state({**NOW, "fps": {"status": "ok", "fps": 60, "low1": 50,
                                          "frames": [16.7] * 50}})
-        self.assertLessEqual(box.width(), 260)
-        self.assertLessEqual(box.height(), 220)
         area = self.app.primaryScreen().availableGeometry()
-        for corner in overlay.CORNERS:
-            box.corner = corner
-            box.show_overlay()
-            self.addCleanup(box.hide)
-            self.assertTrue(area.contains(box.geometry()), corner)
-            self.assertEqual("left" in corner, box.x() < area.center().x())
-            self.assertEqual("top" in corner, box.y() < area.center().y())
+        box.show_overlay()
+        self.addCleanup(box.hide)
+        for size in library.OVERLAY_SIZES:
+            for corner in library.OVERLAY_CORNERS:
+                box.set_look(size, corner)                        # moves at once, while it shows
+                self.assertTrue(area.contains(box.geometry()), corner)
+                for near, far, gap in ((corner.endswith("left"), corner.endswith("right"),
+                                        (box.x() - area.x(), area.right() - box.geometry().right())),
+                                       (corner.startswith("top"), corner.startswith("bottom"),
+                                        (box.y() - area.y(),
+                                         area.bottom() - box.geometry().bottom()))):
+                    self.assertEqual((gap[0] <= 7, gap[1] <= 7), (near, far), (size, corner))
+            sizes[size] = box.width(), box.height()
+        self.assertLessEqual(sizes["full"][0], 260)
+        self.assertLessEqual(sizes["full"][1], 220)
+        self.assertLessEqual(max(sizes["line"][1], sizes["fps"][1]), 24)
+        self.assertLess(sizes["fps"][0], sizes["line"][0] / 3)
 
 
 if __name__ == "__main__":
