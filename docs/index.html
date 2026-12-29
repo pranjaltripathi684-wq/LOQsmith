@@ -1,0 +1,58 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     Copyright (C) 2026 Pranjal Tripathi -->
+<html lang="en" data-mode="performance">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LOQsmith live demo</title>
+<meta name="description" content="Try LOQsmith in your browser: fan curves, power modes and a performance overlay for Lenovo LOQ laptops, on a simulated laptop. Nothing on your computer changes.">
+<meta name="theme-color" content="#1a2028">
+<meta property="og:type" content="website">
+<meta property="og:title" content="LOQsmith live demo">
+<meta property="og:description" content="Fan curves, power modes and a performance overlay for Lenovo LOQ laptops. Free and open source. Try it here on a simulated laptop.">
+<meta property="og:url" content="https://pranjaltripathi684-wq.github.io/LOQsmith/">
+<meta property="og:image" content="https://pranjaltripathi684-wq.github.io/LOQsmith/demo/preview.jpg">
+<meta property="og:image:width" content="2400">
+<meta property="og:image:height" content="1260">
+<meta property="og:image:alt" content="LOQsmith's Dashboard: a see-through laptop with gauges for temperatures, power and battery">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://pranjaltripathi684-wq.github.io/LOQsmith/">
+<link rel="icon" href="demo/icon.svg" type="image/svg+xml">
+<link rel="preload" href="demo/fonts/dinish.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="demo/app.css">
+<script type="module" src="demo/app.js"></script>
+</head>
+<body>
+<header class="bar">
+  <p><strong>LOQsmith live demo</strong> <span>A simulated Lenovo LOQ in your browser. Nothing on your device changes.</span>
+  <button type="button" id="about-open">What is simulated?</button></p>
+  <nav aria-label="Get LOQsmith">
+    <a href="https://github.com/pranjaltripathi684-wq/LOQsmith">Source code</a>
+    <a class="get" href="https://github.com/pranjaltripathi684-wq/LOQsmith/releases/latest">Download for Windows</a>
+  </nav>
+</header>
+<main id="app" class="app">
+  <noscript><p class="nojs">This demo needs JavaScript. You can see pictures of LOQsmith on
+  <a href="https://github.com/pranjaltripathi684-wq/LOQsmith">GitHub</a>.</p></noscript>
+</main>
+<footer class="events" id="events" aria-label="Make something happen to the laptop"></footer>
+<dialog id="about" aria-labelledby="about-title">
+  <h2 id="about-title">What is simulated?</h2>
+  <p>LOQsmith is a Windows program that talks to the firmware of a Lenovo LOQ. A web page can't do that,
+  so this is a copy of its interface with a made-up laptop behind it.</p>
+  <ul>
+    <li><b>Made up:</b> temperatures, power, frame rates, the battery and all games.</li>
+    <li><b>Real:</b> the limits, fan speeds and fan steps. A LOQ 15ARP9 reported them.</li>
+    <li><b>As in the app:</b> what LOQsmith refuses, the fan curve that never runs slower than Lenovo's,
+    the heat protection, the automatic rules and the history.</li>
+    <li><b>Still open:</b> the CPU power limits. Here they are accepted while the charger is plugged in. On
+    the real laptop the only try so far was on battery, and the firmware kept its own values.</li>
+  </ul>
+  <p>The page sends nothing and saves nothing. Reload it to start again.</p>
+  <p class="dim">LOQsmith is not affiliated with or endorsed by Lenovo. LOQ, Legion and Vantage are
+  trademarks of Lenovo.</p>
+  <form method="dialog"><button class="btn main">Close</button></form>
+</dialog>
+</body>
+</html>

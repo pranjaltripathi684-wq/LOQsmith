@@ -4,6 +4,9 @@ Open-source, auditable hardware control for Lenovo LOQ laptops: a lightweight,
 transparent alternative to Lenovo Vantage and Legion Space, which Lenovo does not
 offer for LOQ Gen 9.
 
+**[Try it in your browser](https://pranjaltripathi684-wq.github.io/LOQsmith/)**: a live demo with a
+simulated laptop. Nothing on your device changes.
+
 ![The Dashboard: a see-through drawing of the laptop with gauges for CPU and GPU temperature, GPU power and battery, buttons for the four power modes, and charts of the last five minutes](docs/pictures/dashboard.png)
 
 **Status:** Windows prototype (v0.14.0). Developed and tested on a LOQ 15ARP9
@@ -357,8 +360,13 @@ scripts/         script installer, builders, PowerShell hardware test scripts (l
 installer/       the setup program's script, for Inno Setup
 package_bin/     start files and icon, used only inside a package
 tools/           gpu_stress.html - offline WebGL GPU load for power tests
-docs/            per-model firmware capability maps
+docs/            per-model firmware capability maps, and the live demo (index.html, demo/)
 ```
+
+The [live demo](https://pranjaltripathi684-wq.github.io/LOQsmith/) is a copy of the interface for the
+browser, without anything to install. Its temperatures, power, frame rates and games are made up. The
+limits and fan speeds are the ones a LOQ 15ARP9 reported, and it refuses the same changes as the app.
+GitHub Pages serves it from `docs/`.
 
 ## Building the setup program
 
@@ -420,6 +428,9 @@ copyright Intel Corporation, under the
 part of this repository: the setup program contains the signed release from GitHub, and the
 script installer downloads it. Both use it only if its SHA-256 matches the one in
 `loqsmith/framerate.py`.
+
+The live demo contains the font [DINish](https://github.com/playbeing/dinish), copyright The DINish
+Project Authors, under the [SIL Open Font License](docs/demo/fonts/OFL.txt).
 
 ## License
 
